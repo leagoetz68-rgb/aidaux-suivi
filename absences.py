@@ -224,7 +224,23 @@ def _absences_ximi():
         debut, fin = _dt(r["debut"]), _dt(r["fin"])
         if debut:
             res.append({"intervenant": r["intervenant"], "debut": debut,
-                        "fin": fin or debut, "motif": r["motif"] or SANS_MOTIF})
+                        "fin": max(fin or debut, debut), "motif": r["motif"] or SANS_MOTIF})
+    return _regrouper(res)
+
+
+def _regrouper(absences):
+    """Fusionne les absences d'un même intervenant et même motif qui se suivent
+    ou se chevauchent (ex. un PDF donne une ligne par jour)."""
+    absences.sort(key=lambda a: (a["intervenant"], a["motif"], a["debut"]))
+    res = []
+    for a in absences:
+        p = res[-1] if res else None
+        if (p and p["intervenant"] == a["intervenant"] and p["motif"] == a["motif"]
+                and a["debut"].date() <= p["fin"].date() + timedelta(days=1)):
+            p["fin"] = max(p["fin"], a["fin"])
+        else:
+            res.append(dict(a))
+    res.sort(key=lambda a: a["debut"], reverse=True)
     return res
 
 
@@ -434,3 +450,118 @@ def supprimer_csv():
     conn.execute("DELETE FROM absences_ximi WHERE source = 'csv'")
     conn.commit()
     conn.close()
+
+
+# ─────────────────────────────────────────────────────────
+# Import d'un planning PDF Ximi (« Planning pour la période du ... »)
+# Une page = un intervenant et un mois. Les absences sont écrites dans la case
+# du jour, ex. « Maladieavecmaintien-Justifiée: » (Ximi colle les mots).
+# ─────────────────────────────────────────────────────────
+
+MOIS_NOMS = {"janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6, "juillet": 7,
+             "aout": 8, "septembre": 9, "octobre": 10, "novembre": 11, "decembre": 12}
+
+# Mots devant lesquels on remet un espace (Ximi les colle dans le PDF)
+MOTS_A_SEPARER = ["avec", "sans", "maintien", "payé", "paye", "solde", "du travail", "de trajet",
+                  "enfant", "malade", "parental", "familial", "exceptionnel", "maternité", "paternité",
+                  "naissance", "formation", "professionnel", "non ", "autorisée", "rémunérée", "thérapeutique"]
+
+RE_TITRE = re.compile(r"Planning\s+Interventions\s*-\s*([A-Za-zÀ-ÿ]+)\s+(\d{4})", re.I)
+RE_JOUR = re.compile(r"^\d{2}$")
+RE_ABSENCE = re.compile(r"^([^\d].*?)-([A-Za-zÀ-ÿ ]+?)\s*:\s*$")
+
+
+def _joli_motif(brut):
+    s = brut.strip()
+    for mot in MOTS_A_SEPARER:
+        compact = mot.replace(" ", "")
+        s = re.sub(r"(?<=[a-zà-ÿ])" + re.escape(compact), " " + mot.strip(), s, flags=re.I)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:1].upper() + s[1:]
+
+
+def lire_planning_pdf(contenu):
+    """Retourne une liste de {intervenant, jour (date), motif} trouvés dans le PDF."""
+    import pdfplumber
+
+    trouves = []
+    with pdfplumber.open(io.BytesIO(contenu)) as pdf:
+        mois = annee = None
+        intervenant = ""
+        for page in pdf.pages:
+            mots = page.extract_words(keep_blank_chars=True, x_tolerance=1.5, y_tolerance=2)
+            titre = next((m for m in mots if RE_TITRE.search(m["text"])), None)
+            if titre:
+                t = RE_TITRE.search(titre["text"])
+                mois = MOIS_NOMS.get(_norm(t.group(1)))
+                annee = int(t.group(2))
+                # le nom de l'intervenant est la ligne juste sous le titre, à droite
+                sous = sorted([m for m in mots if titre["top"] + 5 < m["top"] < titre["top"] + 45
+                               and not m["text"].startswith("Date")], key=lambda m: m["top"])
+                intervenant = sous[0]["text"].strip() if sous else ""
+            if not (mois and annee and intervenant):
+                continue
+
+            # numéros des jours (en haut à gauche de chaque case)
+            jours = [m for m in mots if RE_JOUR.match(m["text"].strip()) and m["x0"] > 40]
+            if not jours:
+                continue
+            for m in mots:
+                txt = m["text"].strip()
+                r = RE_ABSENCE.match(txt)
+                if not r or re.match(r"^\d{1,2}:\d{2}", txt):
+                    continue
+                # case = numéro de jour de la même rangée (le plus proche au-dessus)
+                # et de la même colonne (le plus proche à gauche)
+                au_dessus = [j for j in jours if j["top"] <= m["top"] + 1]
+                if not au_dessus:
+                    continue
+                rangee = max(j["top"] for j in au_dessus)
+                candidats = [j for j in au_dessus if abs(j["top"] - rangee) < 2 and j["x0"] <= m["x0"] + 5]
+                if not candidats:
+                    continue
+                num = int(max(candidats, key=lambda j: j["x0"])["text"])
+                try:
+                    jour = date(annee, mois, num)
+                except ValueError:
+                    continue
+                motif = _joli_motif(r.group(1))
+                justif = r.group(2).strip()
+                if justif and _norm(justif) != "justifiee":
+                    motif += f" ({_joli_motif(justif).lower()})"
+                trouves.append({"intervenant": intervenant, "jour": jour, "motif": motif})
+    return trouves
+
+
+def importer_pdf(contenu, nom_fichier=""):
+    trouves = lire_planning_pdf(contenu)
+    if not trouves:
+        raise ValueError("Aucune absence trouvée dans ce PDF. Est-ce bien un planning intervenant exporté de Ximi ?")
+    vu_le = maintenant()
+    conn = db.get_conn()
+    for a in trouves:
+        j = a["jour"].strftime("%Y-%m-%d")
+        cle = f"{_norm(a['intervenant'])}|{j} 00:00|{j} 00:00|{_norm(a['motif'])}"
+        ident = "csv-" + hashlib.sha1(cle.encode()).hexdigest()[:20]
+        conn.execute("""
+            INSERT INTO absences_ximi (id, agent_id, intervenant, debut, fin, motif, brut, vu_le, source)
+            VALUES (?, '', ?, ?, ?, ?, ?, ?, 'csv')
+            ON CONFLICT (id) DO UPDATE SET vu_le = excluded.vu_le
+        """, (ident, a["intervenant"], j + " 00:00", j + " 00:00", a["motif"],
+              json.dumps({"fichier": nom_fichier}, ensure_ascii=False), vu_le))
+    conn.commit()
+    conn.close()
+    intervenants = sorted({a["intervenant"] for a in trouves})
+    return {
+        "fichier": nom_fichier,
+        "lignes_importees": len(trouves),
+        "lignes_ignorees": 0,
+        "colonnes_utilisees": {"intervenant(s)": ", ".join(intervenants),
+                               "motifs": ", ".join(sorted({a["motif"] for a in trouves}))},
+    }
+
+
+def importer_fichier(contenu, nom_fichier=""):
+    if nom_fichier.lower().endswith(".pdf") or contenu[:4] == b"%PDF":
+        return importer_pdf(contenu, nom_fichier)
+    return importer_csv(contenu, nom_fichier)
