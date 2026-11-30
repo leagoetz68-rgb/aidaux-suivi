@@ -101,29 +101,50 @@ function afficherProbables(p, seuil){
     : `<tr><td colspan="3" class="empty-state">Aucune</td></tr>`;
 }
 
+function afficherResultat(r){
+  return r.erreur
+    ? `❌ <strong>${esc(r.fichier)}</strong> : ${esc(r.erreur)}`
+    : `✅ <strong>${esc(r.fichier)}</strong> : ${r.lignes_importees} jour(s) d'absence importé(s)` +
+      (r.lignes_ignorees ? `, ${r.lignes_ignorees} ligne(s) ignorée(s) (nom ou date manquant)` : "") +
+      `<br><span style="color:var(--text-muted)">Lu : ${Object.entries(r.colonnes_utilisees || {}).map(([k, v]) => `${k} = « ${esc(v)} »`).join(", ")}</span>`;
+}
+
+async function envoyer(url, options, fichier){
+  const rep = await fetch(url, options);
+  const brut = await rep.text();
+  try { return JSON.parse(brut).resultats || []; }
+  catch (e) { return [{ fichier, erreur: `le serveur a répondu une erreur (code ${rep.status}) : ${brut.slice(0, 300)}` }]; }
+}
+
 async function importer(){
   const input = document.getElementById("csv-file");
   const out = document.getElementById("import-result");
   if (!input.files.length){ out.textContent = "Choisissez d'abord un ou plusieurs fichiers (PDF ou CSV)."; return; }
-  const fd = new FormData();
-  [...input.files].forEach(f => fd.append("file", f));
   showLoading(true);
+  const lignes = [];
   try {
-    out.textContent = "Import en cours…";
-    const rep = await fetch("/api/absences/import", { method: "POST", body: fd });
-    const brut = await rep.text();
-    let d;
-    try { d = JSON.parse(brut); }
-    catch (e) {
-      out.innerHTML = `❌ Le serveur a répondu une erreur (code ${rep.status}) :<br><code>${esc(brut.slice(0, 400))}</code>`;
-      return;
+    for (const f of [...input.files]){
+      out.innerHTML = lignes.concat([`Lecture de ${esc(f.name)}…`]).join("<br>");
+      let resultats;
+      if (f.name.toLowerCase().endsWith(".pdf")){
+        try {
+          const pdfjs = await chargerPdfjs();
+          const trouvees = await lirePlanningPdf(pdfjs, await f.arrayBuffer());
+          resultats = await envoyer("/api/absences/import_pdf_lu", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fichier: f.name, absences: trouvees }),
+          }, f.name);
+        } catch (e) {
+          resultats = [{ fichier: f.name, erreur: "lecture du PDF impossible : " + e.message }];
+        }
+      } else {
+        const fd = new FormData();
+        fd.append("file", f);
+        resultats = await envoyer("/api/absences/import", { method: "POST", body: fd }, f.name);
+      }
+      resultats.forEach(r => lignes.push(afficherResultat(r)));
     }
-    out.innerHTML = (d.resultats || []).map(r => r.erreur
-      ? `❌ <strong>${esc(r.fichier)}</strong> : ${esc(r.erreur)}`
-      : `✅ <strong>${esc(r.fichier)}</strong> : ${r.lignes_importees} jour(s) d'absence importé(s)` +
-        (r.lignes_ignorees ? `, ${r.lignes_ignorees} ligne(s) ignorée(s) (nom ou date manquant)` : "") +
-        `<br><span style="color:var(--text-muted)">Lu : ${Object.entries(r.colonnes_utilisees).map(([k, v]) => `${k} = « ${esc(v)} »`).join(", ")}</span>`
-    ).join("<br>") || esc(d.error || "");
+    out.innerHTML = lignes.join("<br>");
     input.value = "";
     filtresCharges = false;
     resetFiltres();
