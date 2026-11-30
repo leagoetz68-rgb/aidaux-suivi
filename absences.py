@@ -224,7 +224,7 @@ def _absences_ximi():
         debut, fin = _dt(r["debut"]), _dt(r["fin"])
         if debut:
             res.append({"intervenant": r["intervenant"], "debut": debut,
-                        "fin": max(fin or debut, debut), "motif": r["motif"] or SANS_MOTIF})
+                        "fin": max(fin or debut, debut), "motif": _joli_motif(r["motif"] or "") or SANS_MOTIF})
     return _regrouper(res)
 
 
@@ -271,6 +271,21 @@ def _absences_probables():
     return res
 
 
+def _mois_continus(mois_presents, mois_filtre=None):
+    """Tous les mois entre le premier et le dernier, même sans absence."""
+    if mois_filtre:
+        return [mois_filtre]
+    if not mois_presents:
+        return []
+    a, b = min(mois_presents), max(mois_presents)
+    y, m = int(a[:4]), int(a[5:7])
+    res = []
+    while f"{y:04d}-{m:02d}" <= b:
+        res.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return res
+
+
 def _agreger(absences, mois=None, intervenant=None):
     par_mois = defaultdict(lambda: defaultdict(int))        # mois -> motif -> jours
     par_interv = defaultdict(lambda: defaultdict(int))      # intervenant -> motif -> jours
@@ -302,8 +317,9 @@ def _agreger(absences, mois=None, intervenant=None):
         "motifs": sorted(motifs, key=lambda m: -motifs[m]),
         "total_jours": sum(motifs.values()),
         "par_motif": dict(motifs),
-        "par_mois": [{"mois": m, "jours": sum(v.values()), "par_motif": dict(v)}
-                     for m, v in sorted(par_mois.items())],
+        "par_mois": [{"mois": m, "jours": sum(par_mois[m].values()) if m in par_mois else 0,
+                      "par_motif": dict(par_mois[m]) if m in par_mois else {}}
+                     for m in _mois_continus(par_mois.keys(), mois)],
         "par_intervenant": sorted(
             [{"intervenant": i, "jours": sum(v.values()), "par_motif": dict(v)}
              for i, v in par_interv.items()],
@@ -464,7 +480,8 @@ MOIS_NOMS = {"janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin"
 # Mots devant lesquels on remet un espace (Ximi les colle dans le PDF)
 MOTS_A_SEPARER = ["avec", "sans", "maintien", "payé", "paye", "solde", "du travail", "de trajet",
                   "enfant", "malade", "parental", "familial", "exceptionnel", "maternité", "paternité",
-                  "naissance", "formation", "professionnel", "non ", "autorisée", "rémunérée", "thérapeutique"]
+                  "naissance", "formation", "professionnel", "non ", "autorisée", "rémunérée", "thérapeutique",
+                  "d'", "injustifiée", "motif", "personnel", "personnelle", "familiale", "événement", "evenement"]
 
 RE_TITRE = re.compile(r"Planning\s+Interventions\s*-\s*([A-Za-zÀ-ÿ]+)\s+(\d{4})", re.I)
 RE_JOUR = re.compile(r"^\d{2}$")
