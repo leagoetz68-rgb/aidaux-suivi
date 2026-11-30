@@ -7,6 +7,8 @@ function esc(s){
   return (s ?? "").toString().replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
 function moisFr(m){ const [a, n] = m.split("-"); return `${MOIS_FR[+n - 1]} ${a}`; }
+function estRefus(m){ return /refus/i.test(m); }
+function pct(n, total){ return total ? (Math.round(1000 * n / total) / 10).toString().replace(".", ",") + " %" : "0 %"; }
 function couleur(motifs, m){ return COULEURS[Math.max(0, motifs.indexOf(m)) % COULEURS.length]; }
 
 function dessiner(id, config){
@@ -56,9 +58,14 @@ function afficherVraies(x){
   document.getElementById("vraies-contenu").style.display = vide ? "none" : "";
   if (vide) return;
 
+  // Refus d'intervention : toujours affiché, avec son pourcentage
+  const motifsRefus = x.motifs.filter(estRefus);
+  const joursRefus = motifsRefus.reduce((t, m) => t + x.par_motif[m], 0);
+  const carte = (label, val, coul) => `<div class="kpi-card"><div class="label">${esc(label)}</div><div class="value" style="color:${coul}">${val}</div><div class="pct">${pct(val, x.total_jours)} des jours d'absence</div></div>`;
   document.getElementById("vraies-kpi").innerHTML =
     `<div class="kpi-card"><div class="label">Jours d'absence</div><div class="value">${x.total_jours}</div></div>` +
-    x.motifs.slice(0, 3).map(m => `<div class="kpi-card"><div class="label">${esc(m)}</div><div class="value" style="color:${couleur(x.motifs, m)}">${x.par_motif[m]}</div><div class="pct">${Math.round(100 * x.par_motif[m] / x.total_jours)} %</div></div>`).join("");
+    x.motifs.filter(m => !estRefus(m)).slice(0, 2).map(m => carte(m, x.par_motif[m], couleur(x.motifs, m))).join("") +
+    carte("Refus d'intervention", joursRefus, motifsRefus.length ? couleur(x.motifs, motifsRefus[0]) : "var(--text-muted)");
 
   dessiner("chart-mois", {
     type: "bar",
@@ -76,9 +83,11 @@ function afficherVraies(x){
 
   document.getElementById("vraies-count").textContent = `${x.par_intervenant.length} intervenant${x.par_intervenant.length > 1 ? "s" : ""}`;
   document.getElementById("vraies-interv-head").innerHTML =
-    `<tr><th>Intervenant</th><th>Total jours</th>${x.motifs.map(m => `<th>${esc(m)}</th>`).join("")}</tr>`;
-  document.getElementById("vraies-interv-body").innerHTML = x.par_intervenant.map(r =>
-    `<tr><td><strong>${esc(r.intervenant)}</strong></td><td>${r.jours}</td>${x.motifs.map(m => `<td>${r.par_motif[m] || ""}</td>`).join("")}</tr>`).join("");
+    `<tr><th>Intervenant</th><th>Total jours</th>${x.motifs.map(m => `<th>${esc(m)}</th>`).join("")}<th>% refus d'intervention</th></tr>`;
+  document.getElementById("vraies-interv-body").innerHTML = x.par_intervenant.map(r => {
+    const refus = motifsRefus.reduce((t, m) => t + (r.par_motif[m] || 0), 0);
+    return `<tr><td><strong>${esc(r.intervenant)}</strong></td><td>${r.jours}</td>${x.motifs.map(m => `<td>${r.par_motif[m] || ""}</td>`).join("")}<td>${pct(refus, r.jours)}</td></tr>`;
+  }).join("");
   document.getElementById("vraies-liste").innerHTML = x.liste.map(a =>
     `<tr><td>${esc(a.intervenant)}</td><td>${a.debut}</td><td>${a.fin}</td><td>${a.jours}</td><td>${esc(a.motif)}</td></tr>`).join("");
 }
