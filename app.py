@@ -1,6 +1,7 @@
 # app.py — Application de suivi Aid'aux (Flask + SQLite)
 import ximi
 import ximi_sync
+import absences
 import io
 import os
 import tempfile
@@ -20,6 +21,10 @@ try:
     ximi_sync.init_tables()
 except Exception as e:
     print("Tables Ximi non initialisées :", e)
+try:
+    absences.init_table()
+except Exception as e:
+    print("Table absences non initialisée :", e)
 app.register_blueprint(auth.bp)
 
 # Pages accessibles sans être connecté (connexion, réinitialisation de mot de
@@ -111,6 +116,49 @@ def page_interventions():
 @app.route("/intervenants")
 def page_intervenants():
     return render_template("intervenants.html", page="intervenants")
+
+@app.route("/absences")
+def page_absences():
+    return render_template("absences.html", page="absences")
+
+
+@app.route("/api/absences")
+def api_absences():
+    mois = request.args.get("mois") or None
+    intervenant = request.args.get("intervenant") or None
+    return jsonify(absences.statistiques(mois=mois, intervenant=intervenant))
+
+
+@app.route("/api/absences/sync", methods=["POST"])
+def api_absences_sync():
+    """Lit les absences dans Ximi (si la clé API y a accès)."""
+    if request.args.get("si_besoin") and not absences.synchro_necessaire():
+        return jsonify({"ok": True, "deja_a_jour": True})
+    try:
+        return jsonify(absences.synchroniser())
+    except Exception as e:
+        return jsonify({"ok": False, "erreur": str(e)[:300]}), 500
+
+
+@app.route("/api/absences/import", methods=["POST"])
+def api_absences_import():
+    fichiers = request.files.getlist("file")
+    if not fichiers:
+        return jsonify({"error": "Aucun fichier fourni"}), 400
+    resultats = []
+    for f in fichiers:
+        try:
+            resultats.append(absences.importer_csv(f.read(), f.filename))
+        except Exception as e:
+            resultats.append({"fichier": f.filename, "erreur": str(e)[:500]})
+    return jsonify({"resultats": resultats})
+
+
+@app.route("/api/absences/supprimer_csv", methods=["POST"])
+def api_absences_supprimer_csv():
+    absences.supprimer_csv()
+    return jsonify({"ok": True})
+
 
 @app.route("/alertes")
 def page_alertes():
