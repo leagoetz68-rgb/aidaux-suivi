@@ -109,7 +109,15 @@ async function importer(){
   [...input.files].forEach(f => fd.append("file", f));
   showLoading(true);
   try {
-    const d = await (await fetch("/api/absences/import", { method: "POST", body: fd })).json();
+    out.textContent = "Import en cours…";
+    const rep = await fetch("/api/absences/import", { method: "POST", body: fd });
+    const brut = await rep.text();
+    let d;
+    try { d = JSON.parse(brut); }
+    catch (e) {
+      out.innerHTML = `❌ Le serveur a répondu une erreur (code ${rep.status}) :<br><code>${esc(brut.slice(0, 400))}</code>`;
+      return;
+    }
     out.innerHTML = (d.resultats || []).map(r => r.erreur
       ? `❌ <strong>${esc(r.fichier)}</strong> : ${esc(r.erreur)}`
       : `✅ <strong>${esc(r.fichier)}</strong> : ${r.lignes_importees} jour(s) d'absence importé(s)` +
