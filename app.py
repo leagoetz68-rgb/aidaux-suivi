@@ -148,7 +148,7 @@ def api_absences_import():
     resultats = []
     for f in fichiers:
         try:
-            resultats.append(absences.importer_csv(f.read(), f.filename))
+            resultats.append(absences.importer_fichier(f.read(), f.filename))
         except Exception as e:
             resultats.append({"fichier": f.filename, "erreur": str(e)[:500]})
     return jsonify({"resultats": resultats})
