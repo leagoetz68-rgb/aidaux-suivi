@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block page_title %}Absences des intervenants{% endblock %}
+{% block page_subtitle %}Jours d'absence par mois et par motif.{% endblock %}
+
+{% block content %}
+
+<!-- Import CSV -->
+<div class="card">
+  <h3>Importer un export des absences (CSV)</h3>
+  <p style="color:var(--text-muted); margin:6px 0 12px;">
+    Exportez les absences depuis Ximi (un fichier par mois ou plusieurs mois d'un coup) puis déposez le fichier ici.
+    Réimporter le même fichier ne crée pas de doublon.
+  </p>
+  <div class="filters">
+    <input type="file" id="csv-file" accept=".csv" multiple />
+    <button class="btn-primary" id="btn-import" type="button">Importer</button>
+    <button class="btn-link" id="btn-suppr-csv" type="button" style="margin-left:auto;">Effacer les absences importées</button>
+  </div>
+  <div id="import-result" style="margin-top:10px; font-size:13px;"></div>
+</div>
+
+<div class="card" id="ximi-statut" style="font-size:13px;"></div>
+
+<!-- Filtres -->
+<div class="card">
+  <div class="filters">
+    <div class="filter-group">
+      <label for="f-mois">Mois</label>
+      <select id="f-mois"><option value="">Tous les mois</option></select>
+    </div>
+    <div class="filter-group">
+      <label for="f-interv">Intervenant</label>
+      <select id="f-interv"><option value="">Tous les intervenants</option></select>
+    </div>
+  </div>
+</div>
+
+<!-- Absences déclarées (CSV ou Ximi) -->
+<h2 class="section-title">Absences déclarées</h2>
+<div id="vraies-vide" class="card empty-state" style="display:none">
+  Aucune absence déclarée pour l'instant. Importez un export CSV des absences ci-dessus.
+</div>
+<div id="vraies-contenu" style="display:none">
+  <div class="kpi-grid" id="vraies-kpi"></div>
+  <div class="chart-row">
+    <div class="card chart-card">
+      <h3>Jours d'absence par mois</h3>
+      <canvas id="chart-mois"></canvas>
+    </div>
+    <div class="card chart-card">
+      <h3>Répartition par motif</h3>
+      <canvas id="chart-motifs"></canvas>
+    </div>
+  </div>
+  <div class="card table-section">
+    <div class="table-header"><h3>Par intervenant</h3><span class="table-count" id="vraies-count"></span></div>
+    <div class="table-wrap">
+      <table>
+        <thead id="vraies-interv-head"></thead>
+        <tbody id="vraies-interv-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card table-section">
+    <div class="table-header"><h3>Détail des absences</h3></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Intervenant</th><th>Du</th><th>Au</th><th>Jours</th><th>Motif</th></tr></thead>
+        <tbody id="vraies-liste"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Absences probables -->
+<h2 class="section-title">Absences probables</h2>
+<p style="color:var(--text-muted); margin:-6px 0 12px; font-size:13px;" id="probables-explication"></p>
+<div class="chart-row">
+  <div class="card chart-card">
+    <h3>Jours d'absence probables par mois</h3>
+    <canvas id="chart-probables"></canvas>
+  </div>
+  <div class="card table-section">
+    <div class="table-header"><h3>Par intervenant</h3></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Intervenant</th><th>Jours</th></tr></thead>
+        <tbody id="probables-interv"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<div class="card table-section">
+  <div class="table-header"><h3>Détail des journées</h3><span class="table-count" id="probables-count"></span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Intervenant</th><th>Jour</th><th>Interventions prévues (toutes manquées)</th></tr></thead>
+      <tbody id="probables-liste"></tbody>
+    </table>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/absences.js?v=1"></script>
+{% endblock %}
