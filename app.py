@@ -602,3 +602,64 @@ def api_cron_ximi_sync():
         return jsonify(_lancer_synchro_ximi())
     except Exception as e:
         return jsonify({"pret": False, "erreur": str(e)[:300]}), 500
+
+
+# ─────────────────────────────────────────────────────────
+# DIAGNOSTIC TEMPORAIRE : l'API Ximi donne-t-elle les absences des intervenants ?
+# Ouvrir /diagnostic-absences une fois connecté. Lecture seule. À supprimer ensuite.
+# ─────────────────────────────────────────────────────────
+@app.route("/diagnostic-absences")
+def diagnostic_absences():
+    import json
+    import time
+    from collections import Counter
+
+    t0 = time.time()
+    lignes = []
+
+    lignes.append("=== 1) Routes d'absences possibles ===")
+    routes = [
+        "api/absences", "api/agentAbsences", "api/agents/absences",
+        "api/unavailabilities", "api/agentUnavailabilities", "api/agents/unavailabilities",
+        "api/leaves", "api/agentLeaves", "api/availabilities", "api/agentAvailabilities",
+    ]
+    for route in routes:
+        try:
+            res = ximi.get(route, {"Offset": 0, "Top": 3}, timeout=8)
+            lignes.append(f"[OK] {route}")
+            lignes.append(json.dumps(res, indent=2, ensure_ascii=False)[:1500])
+        except Exception as e:
+            lignes.append(f"[--] {route} : {str(e)[:120]}")
+
+    lignes.append("")
+    lignes.append("=== 2) Statuts des interventions (1000 premières) ===")
+    try:
+        res = ximi.get("api/interventions/all", {"Top": 1000, "Offset": 0}, timeout=15)
+        items = res.get("Results", [])
+        compteur, exemples = Counter(), {}
+        for it in items:
+            compteur[it.get("Status")] += 1
+            exemples.setdefault(it.get("Status"), it)
+        for s, n in sorted(compteur.items(), key=lambda x: str(x[0])):
+            lignes.append(f"Status {s} : {n} interventions")
+        if items:
+            lignes.append("Champs d'une intervention : " + ", ".join(sorted(items[0].keys())))
+        for s, it in exemples.items():
+            if s not in (None, 0):
+                lignes.append(f"--- Exemple Status {s} ---")
+                lignes.append(json.dumps(it, indent=2, ensure_ascii=False)[:1200])
+    except Exception as e:
+        lignes.append(f"Erreur : {str(e)[:200]}")
+
+    lignes.append("")
+    lignes.append("=== 3) Champs d'un intervenant (api/agents) ===")
+    try:
+        res = ximi.get("api/agents", {"Offset": 0, "Top": 1}, timeout=8)
+        agents = res.get("Results", [])
+        lignes.append(json.dumps(agents[0], indent=2, ensure_ascii=False)[:2000] if agents else "Aucun agent renvoyé")
+    except Exception as e:
+        lignes.append(f"Erreur : {str(e)[:200]}")
+
+    lignes.append("")
+    lignes.append(f"(terminé en {time.time() - t0:.1f} s)")
+    return Response("\n".join(lignes), mimetype="text/plain; charset=utf-8")
