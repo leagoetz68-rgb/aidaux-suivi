@@ -6,13 +6,13 @@
 
 <!-- Import CSV -->
 <div class="card">
-  <h3>Importer un export des absences (CSV)</h3>
+  <h3>Importer les plannings (PDF) ou un export des absences (CSV)</h3>
   <p style="color:var(--text-muted); margin:6px 0 12px;">
-    Exportez les absences depuis Ximi (un fichier par mois ou plusieurs mois d'un coup) puis déposez le fichier ici.
+    Déposez ici les plannings PDF des intervenants exportés de Ximi (un ou plusieurs fichiers à la fois) : les congés et maladies notés dans le planning sont repris. Un export CSV des absences marche aussi.
     Réimporter le même fichier ne crée pas de doublon.
   </p>
   <div class="filters">
-    <input type="file" id="csv-file" accept=".csv" multiple />
+    <input type="file" id="csv-file" accept=".pdf,.csv" multiple />
     <button class="btn-primary" id="btn-import" type="button">Importer</button>
     <button class="btn-link" id="btn-suppr-csv" type="button" style="margin-left:auto;">Effacer les absences importées</button>
   </div>
@@ -38,7 +38,7 @@
 <!-- Absences déclarées (CSV ou Ximi) -->
 <h2 class="section-title">Absences déclarées</h2>
 <div id="vraies-vide" class="card empty-state" style="display:none">
-  Aucune absence déclarée pour l'instant. Importez un export CSV des absences ci-dessus.
+  Aucune absence déclarée pour l'instant. Importez les plannings PDF ci-dessus.
 </div>
 <div id="vraies-contenu" style="display:none">
   <div class="kpi-grid" id="vraies-kpi"></div>
@@ -103,5 +103,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/absences.js?v=1"></script>
+<script src="/static/absences.js?v=2"></script>
 {% endblock %}
