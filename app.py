@@ -154,6 +154,16 @@ def api_absences_import():
     return jsonify({"resultats": resultats})
 
 
+@app.route("/api/absences/import_pdf_lu", methods=["POST"])
+def api_absences_import_pdf_lu():
+    """Plannings PDF lus dans le navigateur : on reçoit seulement les absences trouvées."""
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"resultats": [absences.enregistrer_absences_lues(d.get("absences"), d.get("fichier", ""))]})
+    except Exception as e:
+        return jsonify({"resultats": [{"fichier": d.get("fichier", ""), "erreur": str(e)[:500]}]})
+
+
 @app.route("/api/absences/supprimer_csv", methods=["POST"])
 def api_absences_supprimer_csv():
     absences.supprimer_csv()
