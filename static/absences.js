@@ -43,10 +43,10 @@ function afficherStatut(d){
   const el = document.getElementById("ximi-statut");
   let txt;
   if (d.acces_ximi === "ok") txt = "✅ Lecture automatique des absences dans Ximi : active.";
-  else if (d.acces_ximi === "refuse") txt = "⏳ Lecture automatique dans Ximi : pas encore autorisée par Xelya. En attendant, utilisez l'import CSV.";
+  else if (d.acces_ximi === "refuse") txt = "⏳ Lecture automatique dans Ximi : pas encore autorisée par Xelya. En attendant, importez les plannings PDF.";
   else if (d.acces_ximi === "erreur") txt = "⚠️ Lecture automatique dans Ximi : erreur (" + esc(d.erreur_ximi) + ").";
   else txt = "Lecture automatique dans Ximi : pas encore testée.";
-  txt += ` · ${d.nb_absences_csv} absence${d.nb_absences_csv > 1 ? "s" : ""} importée${d.nb_absences_csv > 1 ? "s" : ""} par CSV.`;
+  txt += ` · ${d.nb_absences_csv} absence${d.nb_absences_csv > 1 ? "s" : ""} importée${d.nb_absences_csv > 1 ? "s" : ""} par fichier.`;
   el.textContent = txt;
 }
 
@@ -104,7 +104,7 @@ function afficherProbables(p, seuil){
 async function importer(){
   const input = document.getElementById("csv-file");
   const out = document.getElementById("import-result");
-  if (!input.files.length){ out.textContent = "Choisissez d'abord un fichier CSV."; return; }
+  if (!input.files.length){ out.textContent = "Choisissez d'abord un ou plusieurs fichiers (PDF ou CSV)."; return; }
   const fd = new FormData();
   [...input.files].forEach(f => fd.append("file", f));
   showLoading(true);
@@ -112,9 +112,9 @@ async function importer(){
     const d = await (await fetch("/api/absences/import", { method: "POST", body: fd })).json();
     out.innerHTML = (d.resultats || []).map(r => r.erreur
       ? `❌ <strong>${esc(r.fichier)}</strong> : ${esc(r.erreur)}`
-      : `✅ <strong>${esc(r.fichier)}</strong> : ${r.lignes_importees} absence(s) importée(s)` +
+      : `✅ <strong>${esc(r.fichier)}</strong> : ${r.lignes_importees} jour(s) d'absence importé(s)` +
         (r.lignes_ignorees ? `, ${r.lignes_ignorees} ligne(s) ignorée(s) (nom ou date manquant)` : "") +
-        `<br><span style="color:var(--text-muted)">Colonnes utilisées : ${Object.entries(r.colonnes_utilisees).map(([k, v]) => `${k} = « ${esc(v)} »`).join(", ")}</span>`
+        `<br><span style="color:var(--text-muted)">Lu : ${Object.entries(r.colonnes_utilisees).map(([k, v]) => `${k} = « ${esc(v)} »`).join(", ")}</span>`
     ).join("<br>") || esc(d.error || "");
     input.value = "";
     filtresCharges = false;
@@ -129,7 +129,7 @@ function resetFiltres(){
 }
 
 async function supprimerCsv(){
-  if (!confirm("Effacer toutes les absences importées par CSV ?")) return;
+  if (!confirm("Effacer toutes les absences importées ?")) return;
   await fetch("/api/absences/supprimer_csv", { method: "POST" });
   filtresCharges = false;
   resetFiltres();
