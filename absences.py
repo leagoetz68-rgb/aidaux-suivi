@@ -537,6 +537,10 @@ def importer_pdf(contenu, nom_fichier=""):
     trouves = lire_planning_pdf(contenu)
     if not trouves:
         raise ValueError("Aucune absence trouvée dans ce PDF. Est-ce bien un planning intervenant exporté de Ximi ?")
+    return _enregistrer_jours(trouves, nom_fichier)
+
+
+def _enregistrer_jours(trouves, nom_fichier):
     vu_le = maintenant()
     conn = db.get_conn()
     for a in trouves:
@@ -559,6 +563,28 @@ def importer_pdf(contenu, nom_fichier=""):
         "colonnes_utilisees": {"intervenant(s)": ", ".join(intervenants),
                                "motifs": ", ".join(sorted({a["motif"] for a in trouves}))},
     }
+
+
+def enregistrer_absences_lues(absences_lues, nom_fichier=""):
+    """Absences déjà lues dans le navigateur (plannings PDF) :
+    [{intervenant, jour 'AAAA-MM-JJ', motif brut, justif}]."""
+    trouves = []
+    for a in absences_lues or []:
+        nom = str(a.get("intervenant") or "").strip()
+        try:
+            jour = date.fromisoformat(str(a.get("jour"))[:10])
+        except ValueError:
+            continue
+        if not nom:
+            continue
+        motif = _joli_motif(str(a.get("motif") or "")) or SANS_MOTIF
+        justif = str(a.get("justif") or "").strip()
+        if justif and _norm(justif) != "justifiee":
+            motif += f" ({_joli_motif(justif).lower()})"
+        trouves.append({"intervenant": nom, "jour": jour, "motif": motif})
+    if not trouves:
+        raise ValueError("Aucune absence trouvée dans ce PDF. Est-ce bien un planning intervenant exporté de Ximi ?")
+    return _enregistrer_jours(trouves, nom_fichier)
 
 
 def importer_fichier(contenu, nom_fichier=""):
