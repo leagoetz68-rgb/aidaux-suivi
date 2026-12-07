@@ -1,6 +1,16 @@
 # parser.py — Lecture et transformation du CSV Ximi en DataFrame analysable
 
-import pandas as pd
+class _PandasALaDemande:
+    """pandas met environ une seconde à se charger. Il n'est utile que pour
+    l'import de fichiers CSV : on ne le charge qu'à sa première utilisation,
+    ce qui accélère le démarrage de l'appli (fréquent sur Vercel)."""
+    def __getattr__(self, nom):
+        import pandas
+        globals()["pd"] = pandas
+        return getattr(pandas, nom)
+
+
+pd = _PandasALaDemande()
 import re
 import unicodedata
 
