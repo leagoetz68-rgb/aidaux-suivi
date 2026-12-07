@@ -10,24 +10,31 @@
 # besoin d'être modifié.
 
 import os
+import threading
+import time
 from datetime import datetime
 import psycopg2
+import psycopg2.extensions
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
 
 class Row:
     """Mime sqlite3.Row : accès par row[0] OU row['colonne'], et dict(row)."""
-    __slots__ = ("_keys", "_values")
+    __slots__ = ("_keys", "_index", "_values")
 
-    def __init__(self, description, values):
-        self._keys = [d[0] for d in description]
-        self._values = list(values)
+    def __init__(self, description, values, _index=None):
+        # Les noms de colonnes et leur position sont calculés une seule fois
+        # par requête (et partagés par toutes les lignes), pas à chaque ligne.
+        if _index is None:
+            _index = _index_colonnes(description)
+        self._keys, self._index = _index
+        self._values = values
 
     def __getitem__(self, key):
         if isinstance(key, int):
             return self._values[key]
-        return self._values[self._keys.index(key)]
+        return self._values[self._index[key]]
 
     def keys(self):
         return list(self._keys)
@@ -40,6 +47,14 @@ class Row:
 
     def __repr__(self):
         return repr(dict(zip(self._keys, self._values)))
+
+
+def _index_colonnes(description):
+    keys = [d[0] for d in description]
+    index = {}
+    for i, k in enumerate(keys):
+        index.setdefault(k, i)  # même règle que list.index : 1re colonne de ce nom
+    return keys, index
 
 
 class _Cursor:
@@ -59,7 +74,11 @@ class _Cursor:
         return None if row is None else Row(self._cur.description, row)
 
     def fetchall(self):
-        return [Row(self._cur.description, row) for row in self._cur.fetchall()]
+        rows = self._cur.fetchall()
+        if not rows:
+            return []
+        index = _index_colonnes(self._cur.description)
+        return [Row(None, row, index) for row in rows]
 
     @property
     def rowcount(self):
@@ -69,6 +88,7 @@ class _Cursor:
 class _Connection:
     def __init__(self, pg_conn):
         self._conn = pg_conn
+        self._rendue = False
 
     def cursor(self):
         return _Cursor(self._conn.cursor())
@@ -83,7 +103,84 @@ class _Connection:
         self._conn.commit()
 
     def close(self):
-        self._conn.close()
+        # La connexion n'est plus fermée : elle est remise de côté pour la
+        # prochaine requête (voir get_conn). Comme avant, tout ce qui n'a pas
+        # été validé par commit() est annulé.
+        if self._rendue:
+            return
+        self._rendue = True
+        _rendre(self._conn)
+
+
+# ─────────────────────────────────────────────────────────
+# Réutilisation des connexions
+# ─────────────────────────────────────────────────────────
+# Ouvrir une connexion à Neon (hébergé à distance, connexion chiffrée) prend
+# couramment 0,1 à 0,5 s. Avant, chaque fonction ouvrait la sienne : une page
+# en ouvrait souvent 4 à 8. Désormais on garde quelques connexions ouvertes
+# (par fil d'exécution, car le serveur du bureau en a plusieurs) et on les
+# réutilise. Une fonction qui en appelle une autre pendant qu'elle utilise
+# sa connexion reçoit une connexion différente : le comportement est le même
+# qu'avant (chaque fonction a sa propre connexion).
+
+_reserve = threading.local()
+_MAX_CONNEXIONS_GARDEES = 3
+_VERIF_APRES_INACTIVITE = 10  # secondes : au-delà, on vérifie que Neon n'a pas coupé la connexion
+
+
+def _connexions_libres():
+    if not hasattr(_reserve, "libres"):
+        _reserve.libres = []
+    return _reserve.libres
+
+
+def _nouvelle_connexion():
+    return psycopg2.connect(
+        DATABASE_URL,
+        connect_timeout=10,
+        # Garde la connexion vivante et détecte vite une coupure réseau
+        keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
+    )
+
+
+def _utilisable(pg_conn, inactive_depuis):
+    if pg_conn.closed:
+        return False
+    try:
+        if pg_conn.get_transaction_status() != psycopg2.extensions.TRANSACTION_STATUS_IDLE:
+            pg_conn.rollback()
+        if inactive_depuis > _VERIF_APRES_INACTIVITE:
+            # Neon met la base en veille et coupe les connexions inactives :
+            # petite vérification avant de réutiliser une vieille connexion.
+            cur = pg_conn.cursor()
+            cur.execute("SELECT 1")
+            cur.fetchone()
+            cur.close()
+            pg_conn.rollback()
+        return True
+    except Exception:
+        try:
+            pg_conn.close()
+        except Exception:
+            pass
+        return False
+
+
+def _rendre(pg_conn):
+    try:
+        if pg_conn.closed:
+            return
+        pg_conn.rollback()
+        libres = _connexions_libres()
+        if len(libres) < _MAX_CONNEXIONS_GARDEES:
+            libres.append((pg_conn, time.monotonic()))
+        else:
+            pg_conn.close()
+    except Exception:
+        try:
+            pg_conn.close()
+        except Exception:
+            pass
 
 
 def get_conn():
@@ -93,8 +190,12 @@ def get_conn():
             "DATABASE_URL (chaîne de connexion Neon) dans les paramètres Render "
             "(ou dans ton fichier .env en local)."
         )
-    pg_conn = psycopg2.connect(DATABASE_URL)
-    return _Connection(pg_conn)
+    libres = _connexions_libres()
+    while libres:
+        pg_conn, rendue_le = libres.pop()
+        if _utilisable(pg_conn, time.monotonic() - rendue_le):
+            return _Connection(pg_conn)
+    return _Connection(_nouvelle_connexion())
 
 
 def init_db():
@@ -140,6 +241,7 @@ def init_db():
     c.execute("CREATE INDEX IF NOT EXISTS idx_mois ON interventions(mois)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_type ON interventions(type_probleme)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_date ON interventions(date_prevue)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_client ON interventions(client)")
 
     c.execute("""
         CREATE TABLE IF NOT EXISTS intervenant_emails (
@@ -422,36 +524,46 @@ def insert_interventions(rows, filename):
             m[key] = name  # première occurrence = référence
         return m[key]
 
-    added = 0
-    updated = 0
     dates = []
-
+    valeurs = []          # une ligne par intervention distincte
+    position = {}         # (client, intervenant, date) -> index dans `valeurs`
     for r in rows:
         r["intervenant"] = canon(r["intervenant"], map_interv)
         r["client"] = canon(r["client"], map_client)
-        c.execute("""
-            INSERT INTO interventions
-            (client, intervenant, date_prevue, mois, duree, debut_reel,
-             fin_reelle, timing, diff_minutes, type_probleme, source_file, imported_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT (client, intervenant, date_prevue) DO UPDATE SET
-                mois=excluded.mois, duree=excluded.duree, debut_reel=excluded.debut_reel,
-                fin_reelle=excluded.fin_reelle, timing=excluded.timing,
-                diff_minutes=excluded.diff_minutes, type_probleme=excluded.type_probleme,
-                source_file=excluded.source_file, imported_at=excluded.imported_at
-            RETURNING (xmax = 0) AS was_insert
-        """, (
+        v = (
             r["client"], r["intervenant"], r["date_prevue"], r["mois"],
             r["duree"], r["debut_reel"], r["fin_reelle"], r["timing"],
             r["diff_minutes"], r["type_probleme"], filename, now
-        ))
-        result = c.fetchone()
-        if result is not None and result["was_insert"]:
-            added += 1
+        )
+        cle = (r["client"], r["intervenant"], r["date_prevue"])
+        if None in cle:
+            valeurs.append(v)  # une valeur vide ne crée jamais de doublon en base
+        elif cle in position:
+            valeurs[position[cle]] = v  # même intervention plus bas dans le fichier : la dernière gagne
         else:
-            updated += 1
+            position[cle] = len(valeurs)
+            valeurs.append(v)
         if r["date_prevue"]:
             dates.append(r["date_prevue"])
+
+    # Envoi par paquets de 500 lignes (au lieu d'un aller-retour vers la base
+    # par ligne) : un import de plusieurs milliers de lignes passe de plusieurs
+    # minutes à quelques secondes.
+    from psycopg2.extras import execute_values
+    resultats = execute_values(c._cur, """
+        INSERT INTO interventions
+        (client, intervenant, date_prevue, mois, duree, debut_reel,
+         fin_reelle, timing, diff_minutes, type_probleme, source_file, imported_at)
+        VALUES %s
+        ON CONFLICT (client, intervenant, date_prevue) DO UPDATE SET
+            mois=excluded.mois, duree=excluded.duree, debut_reel=excluded.debut_reel,
+            fin_reelle=excluded.fin_reelle, timing=excluded.timing,
+            diff_minutes=excluded.diff_minutes, type_probleme=excluded.type_probleme,
+            source_file=excluded.source_file, imported_at=excluded.imported_at
+        RETURNING (xmax = 0) AS was_insert
+    """, valeurs, page_size=500, fetch=True) if valeurs else []
+    added = sum(1 for (was_insert,) in resultats if was_insert)
+    updated = len(rows) - added
 
     period_min = min(dates) if dates else None
     period_max = max(dates) if dates else None
@@ -545,20 +657,23 @@ def get_stats(intervenant=None, mois=None, date_debut=None, date_fin=None, clien
     if date_fin:
         where += " AND date_prevue <= ?"; params.append(date_fin + " 23:59")
 
-    total = c.execute(f"SELECT COUNT(*) FROM interventions {where}", params).fetchone()[0]
-
+    # Une seule lecture de la table (au lieu de trois) : on compte par type
+    # de problème, en distinguant les lignes sans problème « non OK ».
     rows = c.execute(
-        f"SELECT type_probleme, COUNT(*) FROM interventions {where} "
-        f"AND type_probleme IS NOT NULL GROUP BY type_probleme", params
+        f"SELECT type_probleme, COALESCE(timing,'') <> 'OK', COUNT(*) "
+        f"FROM interventions {where} GROUP BY 1, 2", params
     ).fetchall()
-
-    na = c.execute(
-        f"SELECT COUNT(*) FROM interventions {where} "
-        f"AND type_probleme IS NULL AND COALESCE(timing,'') <> 'OK'", params
-    ).fetchone()[0]
     conn.close()
 
-    counts = {r[0]: r[1] for r in rows}
+    total = 0
+    na = 0
+    counts = {}
+    for type_probleme, non_ok, n in rows:
+        total += n
+        if type_probleme is not None:
+            counts[type_probleme] = counts.get(type_probleme, 0) + n
+        elif non_ok:
+            na += n
     return {
         "total": total,
         "manquees": counts.get("Manquée", 0),
