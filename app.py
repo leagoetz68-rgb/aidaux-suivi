@@ -5,6 +5,7 @@ import absences
 import io
 import os
 import tempfile
+import time
 
 from flask import Flask, Response, jsonify, render_template, request, send_file, session, redirect, url_for
 
@@ -40,10 +41,20 @@ def check_login():
         return
     if not session.get("user_email"):
         return redirect(url_for("auth.login", next=request.path))
-    try:
-        notifications.verifier_et_envoyer_rappel_hebdomadaire()
-    except Exception:
-        pass  # un échec d'envoi ne doit jamais bloquer la navigation
+    # Le rappel hebdomadaire n'est vérifié qu'une fois toutes les 10 minutes
+    # (et pas à chaque appel de la page), ce qui évite une lecture en base
+    # sur chaque requête.
+    global _derniere_verif_rappel
+    if time.monotonic() - _derniere_verif_rappel > VERIF_RAPPEL_SECONDES:
+        _derniere_verif_rappel = time.monotonic()
+        try:
+            notifications.verifier_et_envoyer_rappel_hebdomadaire()
+        except Exception:
+            pass  # un échec d'envoi ne doit jamais bloquer la navigation
+
+
+VERIF_RAPPEL_SECONDES = 600
+_derniere_verif_rappel = -VERIF_RAPPEL_SECONDES  # première vérification dès la 1re page
 
 # La connexion, la déconnexion et la réinitialisation du mot de passe sont
 # gérées par le blueprint `auth` (voir auth.py).
