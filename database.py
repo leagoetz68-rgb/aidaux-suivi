@@ -223,6 +223,14 @@ def init_db():
     """)
     c.execute("ALTER TABLE interventions ADD COLUMN IF NOT EXISTS commentaire TEXT DEFAULT ''")
     c.execute("ALTER TABLE interventions ADD COLUMN IF NOT EXISTS exclu_relance BOOLEAN DEFAULT FALSE")
+    # Nettoyage : les imports CSV enregistraient « NaN » (au lieu de vide) comme type de
+    # problème pour les interventions normales, qui étaient alors comptées « à problème ».
+    # Seuls ces 4 types sont de vrais problèmes : tout le reste redevient vide.
+    c.execute("""
+        UPDATE interventions SET type_probleme = NULL
+        WHERE type_probleme IS NOT NULL
+          AND type_probleme NOT IN ('Manquée', 'Badgeage partiel', 'Trop courte', 'Trop longue')
+    """)
 
     c.execute("""
         CREATE TABLE IF NOT EXISTS imports (
