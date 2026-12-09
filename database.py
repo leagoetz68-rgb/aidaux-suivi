@@ -905,6 +905,82 @@ def detail_intervenant(intervenant, mois=None):
             "dernieres": [dict(r) for r in dernieres]}
 
 
+def details_intervenants(noms, mois=None):
+    """Même contenu que detail_intervenant(), mais pour toute une liste
+    d'intervenants en 4 requêtes au total (au lieu de 4 par intervenant) :
+    indispensable pour générer rapidement les fiches du rapport."""
+    noms = list(noms)
+    if not noms:
+        return {}
+    conn = get_conn()
+    filtre_mois = " AND mois = ?" if mois else ""
+    params = [noms] + ([mois] if mois else [])
+
+    glob = conn.execute(f"""
+        SELECT intervenant, COUNT(*) as total,
+               SUM(CASE WHEN type_probleme='Manquée' THEN 1 ELSE 0 END) as manquees,
+               SUM(CASE WHEN type_probleme='Badgeage partiel' THEN 1 ELSE 0 END) as partiels,
+               SUM(CASE WHEN type_probleme='Trop courte' THEN 1 ELSE 0 END) as courtes,
+               SUM(CASE WHEN type_probleme='Trop longue' THEN 1 ELSE 0 END) as longues,
+               SUM(CASE WHEN type_probleme IS NOT NULL THEN 1 ELSE 0 END) as problemes,
+               SUM(CASE WHEN type_probleme IS NULL AND COALESCE(timing,'') <> 'OK' THEN 1 ELSE 0 END) as na,
+               COUNT(DISTINCT client) as nb_clients
+        FROM interventions WHERE intervenant = ANY(?){filtre_mois}
+        GROUP BY intervenant
+    """, params).fetchall()
+
+    evo = conn.execute("""
+        SELECT intervenant, mois, COUNT(*) as total,
+               SUM(CASE WHEN type_probleme='Manquée' THEN 1 ELSE 0 END) as manquees,
+               SUM(CASE WHEN type_probleme='Badgeage partiel' THEN 1 ELSE 0 END) as partiels,
+               SUM(CASE WHEN type_probleme='Trop courte' THEN 1 ELSE 0 END) as courtes,
+               SUM(CASE WHEN type_probleme='Trop longue' THEN 1 ELSE 0 END) as longues,
+               SUM(CASE WHEN type_probleme IS NULL AND COALESCE(timing,'') <> 'OK' THEN 1 ELSE 0 END) as na
+        FROM interventions WHERE intervenant = ANY(?) AND mois IS NOT NULL
+        GROUP BY intervenant, mois ORDER BY intervenant, mois
+    """, [noms]).fetchall()
+
+    clients = conn.execute(f"""
+        SELECT intervenant, client, COUNT(*) as problemes
+        FROM interventions
+        WHERE intervenant = ANY(?) AND type_probleme IS NOT NULL{filtre_mois}
+        GROUP BY intervenant, client
+        ORDER BY intervenant, problemes DESC, client
+    """, params).fetchall()
+
+    dernieres = conn.execute(f"""
+        SELECT intervenant, date_prevue, client, type_probleme, diff_minutes FROM (
+            SELECT intervenant, date_prevue, client, type_probleme, diff_minutes,
+                   ROW_NUMBER() OVER (PARTITION BY intervenant ORDER BY date_prevue DESC) AS rang
+            FROM interventions
+            WHERE intervenant = ANY(?) AND type_probleme IS NOT NULL{filtre_mois}
+        ) t WHERE rang <= 5
+        ORDER BY intervenant, date_prevue DESC
+    """, params).fetchall()
+    conn.close()
+
+    vide = {"total": 0, "manquees": 0, "partiels": 0, "courtes": 0, "longues": 0,
+            "problemes": 0, "na": 0, "nb_clients": 0}
+    out = {n: {"global": dict(vide), "evolution": [], "top_clients": [], "dernieres": []} for n in noms}
+    for r in glob:
+        g = dict(r); n = g.pop("intervenant")
+        for k in ("manquees", "partiels", "courtes", "longues", "problemes", "na"):
+            g[k] = g[k] or 0
+        out[n]["global"] = g
+    for r in evo:
+        e = dict(r); out[e.pop("intervenant")]["evolution"].append(e)
+    for r in clients:
+        c = dict(r); n = c.pop("intervenant")
+        if len(out[n]["top_clients"]) < 5:
+            out[n]["top_clients"].append(c)
+    for r in dernieres:
+        d = dict(r); out[d.pop("intervenant")]["dernieres"].append(d)
+    for d in out.values():
+        g = d["global"]
+        g["taux"] = round(g["problemes"] / g["total"] * 100, 1) if g["total"] else 0
+    return out
+
+
 def top_clients_problemes(mois=None, limit=10):
     """Clients les plus impactés par des problèmes."""
     conn = get_conn()
