@@ -1,19 +1,16 @@
-// interventions.js — Table filtrable des interventions à problèmes (base complète)
+// intervenants.js — Page « Par intervenant » : classement par taux de problèmes,
+// e-mail de rappel, exclusion des relances et fiche détaillée (modale).
 
-let currentPage = 1;
-let activeController = null;
-
-const BADGE_CLASS = {
-  "Manquée": "badge-manquee",
-  "Badgeage partiel": "badge-partiel",
-  "Trop courte": "badge-courte",
-  "Trop longue": "badge-longue",
-};
+let donnees = [];        // stats par intervenant (API /api/stats_intervenants)
+let moyenneTaux = 0;
+let emails = {};         // { intervenant: email }
+let exclus = new Set();  // intervenants exclus des relances
+let graphique = null;
 
 function moisLabel(m) {
   const noms = ["janv.","févr.","mars","avr.","mai","juin","juil.","août","sept.","oct.","nov.","déc."];
   const [y, mo] = m.split("-");
-  return `${noms[parseInt(mo,10)-1]} ${y}`;
+  return `${noms[parseInt(mo, 10) - 1]} ${y}`;
 }
 
 function escapeHtml(s) {
@@ -22,168 +19,204 @@ function escapeHtml(s) {
   }[c]));
 }
 
-function getFilters() {
-  return {
-    intervenant: document.getElementById("f-intervenant").value,
-    client: document.getElementById("f-client").value.trim(),
-    mois: document.getElementById("f-mois").value,
-    type_probleme: document.getElementById("f-type").value,
-    date_debut: document.getElementById("f-debut").value,
-    date_fin: document.getElementById("f-fin").value,
-  };
+// Recherche sans tenir compte des accents ni des majuscules
+function normaliser(s) {
+  return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
-function buildQuery(filters, extra = {}) {
-  const p = new URLSearchParams({ ...filters, ...extra });
-  [...p.keys()].forEach(k => { if (!p.get(k)) p.delete(k); });
-  return p.toString();
+async function getJson(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " : " + r.status);
+  return r.json();
 }
 
 async function init() {
-  // Remplir les dropdowns
-  const [intervenants, mois] = await Promise.all([
-    (await fetch("/api/intervenants")).json(),
-    (await fetch("/api/mois")).json(),
-  ]);
-  const selI = document.getElementById("f-intervenant");
-  intervenants.forEach(n => selI.add(new Option(n, n)));
-  const selM = document.getElementById("f-mois");
-  mois.forEach(m => selM.add(new Option(moisLabel(m), m)));
-
-  ["f-intervenant","f-mois","f-type","f-debut","f-fin"].forEach(id =>
-    document.getElementById(id).addEventListener("change", onFilterChange));
-  let clientTimer = null;
-  document.getElementById("f-client").addEventListener("input", () => {
-    clearTimeout(clientTimer);
-    clientTimer = setTimeout(onFilterChange, 300); // attend la fin de la frappe
+  document.getElementById("f-mois").addEventListener("change", charger);
+  let minuterie = null;
+  document.getElementById("f-search").addEventListener("input", () => {
+    clearTimeout(minuterie);
+    minuterie = setTimeout(afficher, 150);
   });
-  document.getElementById("btn-reset").addEventListener("click", resetFilters);
-  document.getElementById("btn-export").addEventListener("click", exportCSV);
+  document.getElementById("m-close").addEventListener("click", fermerFiche);
+  document.getElementById("modal").addEventListener("click", e => {
+    if (e.target.id === "modal") fermerFiche();
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") fermerFiche(); });
 
-  refreshAll();
-}
-
-function onFilterChange() { currentPage = 1; refreshAll(); }
-
-function resetFilters() {
-  ["f-intervenant","f-client","f-mois","f-type","f-debut","f-fin"].forEach(id =>
-    document.getElementById(id).value = "");
-  currentPage = 1;
-  refreshAll();
-}
-
-async function refreshAll() {
-  if (activeController) activeController.abort();
-  activeController = new AbortController();
-  const signal = activeController.signal;
-  const filters = getFilters();
-  const page = currentPage;
-
-  showLoading(true);
   try {
-    await Promise.all([refreshStats(filters, signal), refreshTable(filters, page, signal)]);
+    const [mois, em, ex] = await Promise.all([
+      getJson("/api/mois"),
+      getJson("/api/intervenant_emails"),
+      getJson("/api/intervenant_exclusion"),
+    ]);
+    const selM = document.getElementById("f-mois");
+    (mois || []).forEach(m => selM.add(new Option(moisLabel(m), m)));
+    emails = em || {};
+    exclus = new Set(ex || []);
   } catch (e) {
-    if (e.name !== "AbortError") console.error(e);
-  } finally {
-    showLoading(false);
+    console.error(e);
+  }
+  charger();
+}
+
+async function charger() {
+  const mois = document.getElementById("f-mois").value;
+  const tbody = document.getElementById("table-body");
+  tbody.innerHTML = `<tr><td colspan="11" class="empty-state">Chargement…</td></tr>`;
+  try {
+    const d = await getJson("/api/stats_intervenants" + (mois ? "?mois=" + encodeURIComponent(mois) : ""));
+    donnees = d.intervenants || [];
+    moyenneTaux = d.moyenne_taux || 0;
+    afficher();
+  } catch (e) {
+    console.error(e);
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">Impossible de charger les données. Rechargez la page.</td></tr>`;
+    document.getElementById("count").textContent = "";
   }
 }
 
-async function refreshStats(filters, signal) {
-  const d = await (await fetch(`/api/stats?${buildQuery(filters)}`, { signal })).json();
-  document.getElementById("kpi-total").textContent = d.total;
-  document.getElementById("kpi-manq").textContent = d.manquees.count;
-  document.getElementById("kpi-manq-pct").textContent = `${d.manquees.pct}%`;
-  document.getElementById("kpi-part").textContent = d.partiels.count;
-  document.getElementById("kpi-part-pct").textContent = `${d.partiels.pct}%`;
-  document.getElementById("kpi-duree").textContent = d.courtes_longues.count;
-  document.getElementById("kpi-duree-pct").textContent = `${d.courtes_longues.pct}%`;
-}
-
-async function refreshTable(filters, page, signal) {
-  const d = await (await fetch(`/api/interventions?${buildQuery(filters, { page })}`, { signal })).json();
-  document.getElementById("table-count").textContent =
-    d.total === 0 ? "Aucune intervention" : `${d.total} intervention${d.total>1?"s":""}`;
-  renderTable(d.rows);
-  renderPagination(d.page, d.total_pages);
-}
-
-function renderTable(rows) {
+function afficher() {
+  const terme = normaliser(document.getElementById("f-search").value.trim());
+  const liste = terme ? donnees.filter(d => normaliser(d.intervenant).includes(terme)) : donnees;
   const tbody = document.getElementById("table-body");
-  if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="empty-state">Aucune intervention pour ces critères.</td></tr>`;
+
+  document.getElementById("count").textContent =
+    `${liste.length} intervenant${liste.length > 1 ? "s" : ""} · taux moyen ${moyenneTaux} %`;
+
+  if (!liste.length) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">${
+      terme ? "Aucun intervenant ne correspond à cette recherche." : "Aucune donnée pour cette période."}</td></tr>`;
     return;
   }
-  tbody.innerHTML = rows.map(r => `
+
+  tbody.innerHTML = liste.map(d => {
+    const nom = escapeHtml(d.intervenant);
+    const classeTaux = d.taux > moyenneTaux ? "taux-high" : "taux-ok";
+    return `
     <tr>
-      <td>${r.date_prevue}</td><td>${r.intervenant}</td><td>${r.client}</td>
-      <td><span class="badge ${BADGE_CLASS[r.type_probleme]||""}">${r.type_probleme}</span></td>
-      <td>${r.timing}</td><td>${r.diff_minutes}</td>
-      <td>${r.debut_reel}</td><td>${r.fin_reelle}</td>
-      <td>
-        <textarea class="commentaire-input" data-id="${r.id}" rows="1"
-          style="width:160px;resize:vertical;font-size:12px;"
-          placeholder="Note interne…">${escapeHtml(r.commentaire)}</textarea>
-        <label style="display:flex;align-items:center;gap:4px;font-size:11px;margin-top:2px;white-space:nowrap;">
-          <input type="checkbox" class="exclu-checkbox" data-id="${r.id}" ${r.exclu_relance ? "checked" : ""} />
-          Exclure des relances
-        </label>
-      </td>
-      <td><button class="btn-link danger" onclick="deleteInterv(${r.id})" title="Supprimer">✕</button></td>
-    </tr>`).join("");
+      <td><button class="btn-link" data-fiche="${nom}" title="Voir la fiche détaillée">${nom}</button></td>
+      <td>${d.total}</td>
+      <td>${d.problemes}</td>
+      <td><span class="taux-badge ${classeTaux}">${d.taux} %</span></td>
+      <td>${d.manquees}</td>
+      <td>${d.partiels}</td>
+      <td>${d.courtes}</td>
+      <td>${d.longues}</td>
+      <td><input type="email" class="email-input" data-nom="${nom}" value="${escapeHtml(emails[d.intervenant] || "")}"
+                 placeholder="adresse e-mail"
+                 style="min-width:210px;border:1px solid var(--border);border-radius:8px;padding:6px 9px;font-size:13px;font-family:inherit" /></td>
+      <td style="text-align:center"><input type="checkbox" class="exclu-input" data-nom="${nom}"
+                 ${exclus.has(d.intervenant) ? "checked" : ""} title="Ne jamais envoyer de relance à cet intervenant" /></td>
+      <td></td>
+    </tr>`;
+  }).join("");
 
-  tbody.querySelectorAll(".commentaire-input").forEach(el =>
-    el.addEventListener("blur", () => saveCommentaire(el.dataset.id)));
-  tbody.querySelectorAll(".exclu-checkbox").forEach(el =>
-    el.addEventListener("change", () => saveCommentaire(el.dataset.id)));
+  tbody.querySelectorAll("[data-fiche]").forEach(b =>
+    b.addEventListener("click", () => ouvrirFiche(b.dataset.fiche)));
+  tbody.querySelectorAll(".email-input").forEach(el =>
+    el.addEventListener("change", () => enregistrerEmail(el)));
+  tbody.querySelectorAll(".exclu-input").forEach(el =>
+    el.addEventListener("change", () => enregistrerExclusion(el)));
 }
 
-async function saveCommentaire(id) {
-  const commentaire = document.querySelector(`.commentaire-input[data-id="${id}"]`).value;
-  const exclu_relance = document.querySelector(`.exclu-checkbox[data-id="${id}"]`).checked;
-  await fetch("/api/commentaire_anomalie", {
-    method: "POST", headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({ id: parseInt(id, 10), commentaire, exclu_relance })
-  });
-}
-
-async function deleteInterv(id) {
-  if (!confirm("Supprimer cette intervention ?")) return;
-  showLoading(true);
+async function enregistrerEmail(el) {
+  const intervenant = el.dataset.nom;
+  const email = el.value.trim();
+  if (!email) return; // l'API exige une adresse
   try {
-    await fetch("/api/delete_intervention", {
-      method: "POST", headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({ id })
+    const r = await fetch("/api/intervenant_emails", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ intervenant, email }),
     });
-    refreshAll();
-  } finally { showLoading(false); }
+    if (!r.ok) throw new Error(r.status);
+    emails[intervenant] = email;
+    el.style.borderColor = "#1E8849";
+    setTimeout(() => { el.style.borderColor = ""; }, 1200);
+  } catch (e) {
+    el.style.borderColor = "#C0392B";
+    alert("L'adresse e-mail n'a pas pu être enregistrée.");
+  }
 }
 
-function renderPagination(page, total) {
-  const el = document.getElementById("pagination");
-  if (total <= 1) { el.innerHTML = ""; return; }
-  const nums = buildPageNumbers(page, total);
-  el.innerHTML = `
-    <button class="page-btn" ${page<=1?"disabled":""} onclick="goPage(${page-1})">‹</button>
-    ${nums.map(p => p==="…"
-      ? `<span class="page-info">…</span>`
-      : `<button class="page-btn ${p===page?"active":""}" onclick="goPage(${p})">${p}</button>`).join("")}
-    <button class="page-btn" ${page>=total?"disabled":""} onclick="goPage(${page+1})">›</button>`;
+async function enregistrerExclusion(el) {
+  const intervenant = el.dataset.nom;
+  try {
+    const r = await fetch("/api/intervenant_exclusion", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ intervenant, exclu: el.checked }),
+    });
+    if (!r.ok) throw new Error(r.status);
+    if (el.checked) exclus.add(intervenant); else exclus.delete(intervenant);
+  } catch (e) {
+    el.checked = !el.checked;
+    alert("Le changement n'a pas pu être enregistré.");
+  }
 }
 
-function buildPageNumbers(cur, total) {
-  if (total <= 7) return Array.from({length: total}, (_, i) => i+1);
-  const s = new Set([1, total, cur, cur-1, cur+1].filter(p => p>=1 && p<=total));
-  const sorted = [...s].sort((a,b)=>a-b);
-  const out = [];
-  sorted.forEach((p,i) => { if (i>0 && p-sorted[i-1]>1) out.push("…"); out.push(p); });
-  return out;
+// ---- Fiche détaillée ----
+async function ouvrirFiche(nom) {
+  const modal = document.getElementById("modal");
+  document.getElementById("m-nom").textContent = nom;
+  ["m-total", "m-probs", "m-manq", "m-clients"].forEach(id => document.getElementById(id).textContent = "…");
+  document.getElementById("m-taux").textContent = "";
+  document.getElementById("m-compare").textContent = "";
+  modal.style.display = "flex";
+
+  try {
+    const d = await getJson("/api/detail_intervenant?intervenant=" + encodeURIComponent(nom));
+    const g = d.global || {};
+    document.getElementById("m-total").textContent = g.total ?? 0;
+    document.getElementById("m-probs").textContent = g.problemes ?? 0;
+    document.getElementById("m-taux").textContent = `${g.taux ?? 0} %`;
+    document.getElementById("m-manq").textContent = g.manquees ?? 0;
+    document.getElementById("m-clients").textContent = g.nb_clients ?? 0;
+
+    const ecart = Math.round(((g.taux || 0) - moyenneTaux) * 10) / 10;
+    const cmp = document.getElementById("m-compare");
+    if (ecart > 0) {
+      cmp.textContent = `${ecart} point${ecart > 1 ? "s" : ""} au-dessus de la moyenne des intervenants (${moyenneTaux} %).`;
+      cmp.className = "compare-line high";
+    } else {
+      cmp.textContent = ecart === 0
+        ? `Dans la moyenne des intervenants (${moyenneTaux} %).`
+        : `${Math.abs(ecart)} point${Math.abs(ecart) > 1 ? "s" : ""} en dessous de la moyenne des intervenants (${moyenneTaux} %).`;
+      cmp.className = "compare-line ok";
+    }
+    dessinerGraphique(d.evolution || []);
+  } catch (e) {
+    console.error(e);
+    document.getElementById("m-compare").textContent = "Impossible de charger la fiche de cet intervenant.";
+    document.getElementById("m-compare").className = "compare-line high";
+  }
 }
 
-function goPage(p) { currentPage = p; refreshAll(); }
+function fermerFiche() {
+  document.getElementById("modal").style.display = "none";
+}
 
-function exportCSV() {
-  window.location = `/api/export?${buildQuery(getFilters())}`;
+function dessinerGraphique(evo) {
+  if (graphique) { graphique.destroy(); graphique = null; }
+  if (typeof Chart === "undefined" || !evo.length) return;
+  const serie = (cle, label, couleur) => ({
+    label, data: evo.map(e => e[cle] || 0), backgroundColor: couleur, borderRadius: 3, stack: "p",
+  });
+  graphique = new Chart(document.getElementById("m-chart"), {
+    type: "bar",
+    data: {
+      labels: evo.map(e => moisLabel(e.mois)),
+      datasets: [
+        serie("manquees", "Manquées", "#E2552F"),
+        serie("partiels", "Badgeages partiels", "#F2A33A"),
+        serie("courtes", "Trop courtes", "#1B2A6B"),
+        serie("longues", "Trop longues", "#00BBB4"),
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: "bottom" } },
+      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } },
+    },
+  });
 }
 
 init();
