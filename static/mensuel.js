@@ -71,7 +71,7 @@ function renderTable(mois){
     return `<tr>
       <td><strong>${moisLabel(m.mois)}</strong></td>
       <td>${m.total}</td><td>${m.problemes}</td>
-      <td><span class="taux-badge ${m.taux>15?'taux-high':'taux-ok'}">${m.taux}%</span></td>
+      <td><span class="taux-badge ${m.taux>=10?'taux-rouge':m.taux>=5?'taux-orange':'taux-vert'}">${m.taux}%</span></td>
       <td>${varCell}</td>
       <td>${m.manquees}</td><td>${m.partiels}</td><td>${m.courtes}</td><td>${m.longues}</td>
     </tr>`;
