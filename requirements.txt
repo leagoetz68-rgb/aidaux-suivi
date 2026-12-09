@@ -10,3 +10,4 @@ PyJWT
 cryptography
 tzdata
 pdfplumber
+reportlab
