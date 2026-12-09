@@ -66,7 +66,10 @@ body {
 }
 .nav-item:hover { background: var(--accent-light); }
 .nav-item.active { background: var(--navy); color: #fff; }
-.nav-ico { font-size: 16px; width: 20px; text-align: center; }
+.nav-ico { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text-muted); }
+.nav-ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nav-item:hover .nav-ico { color: var(--navy); }
+.nav-item.active .nav-ico { color: #fff; }
 
 .sidebar-footer {
   padding: 14px 20px;
@@ -208,17 +211,20 @@ select:focus, input[type="date"]:focus, input[type="search"]:focus { border-colo
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 thead th {
-  background: #F4F6F9; padding: 11px 14px; text-align: left;
-  font-weight: 600; font-size: 12px; color: var(--text-muted);
-  border-bottom: 1px solid var(--border); white-space: nowrap;
+  background: var(--navy); padding: 12px 14px; text-align: left;
+  font-weight: 600; font-size: 12px; color: #fff;
+  border-bottom: 0; white-space: nowrap;
 }
-tbody tr { border-bottom: 1px solid var(--border); }
+tbody tr { border-bottom: 1px solid #DDE2EC; }
 tbody tr:last-child { border-bottom: none; }
-tbody tr:hover { background: #F9FAFB; }
+tbody tr:nth-child(even) { background: #EEF2F9; }
+tbody tr:hover { background: #DFF3F2; }
+/* lignes « vides » (chargement, aucun résultat) : pas d'alternance */
+tbody tr:has(> td.empty-state) { background: transparent; }
 tbody td { padding: 11px 14px; }
 
 .mini-table { font-size: 13px; }
-.mini-table th { background: transparent; padding: 8px 10px; }
+.mini-table th { background: transparent; color: var(--text-muted); padding: 8px 10px; }
 .mini-table td { padding: 8px 10px; }
 
 /* ── BADGES ── */
@@ -250,6 +256,18 @@ tbody td { padding: 11px 14px; }
 .taux-badge { display:inline-block; padding:3px 9px; border-radius:12px; font-size:12px; font-weight:600; }
 .taux-high { background:#FDECEA; color:var(--red); }
 .taux-ok   { background:#E7F6EC; color:#1E8849; }
+/* 3 niveaux : vert < 5 %, orange de 5 à 10 %, rouge 10 % et plus */
+.taux-vert   { background:#E3F4EA; color:#1E7A45; }
+.taux-orange { background:#FFF0DB; color:#B35C00; }
+.taux-rouge  { background:#FBE1DE; color:#B3261E; }
+/* évolution par rapport au mois précédent */
+.evo { display:inline-block; margin-left:6px; font-size:11.5px; font-weight:700; white-space:nowrap; }
+.evo.pire { color:#B3261E; }
+.evo.mieux { color:#1E7A45; }
+.evo.egal { color:var(--text-muted); font-weight:500; }
+/* intervenant sans e-mail */
+.sans-email { display:inline-block; margin-left:6px; font-size:11px; font-weight:600; color:#B35C00; background:#FFF0DB; border-radius:6px; padding:1px 7px; vertical-align:1px; }
+.email-input.vide { border-color:#F2B66D !important; background:#FFFAF3; }
 
 .btn-link { background:none; border:none; color:var(--navy); font-weight:600; cursor:pointer; font-size:13px; }
 .btn-link:hover { text-decoration:underline; }
