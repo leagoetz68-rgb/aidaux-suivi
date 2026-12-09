@@ -153,11 +153,12 @@ def page_titre(p, periode):
             10, False, GREY, "center")
 
 
-def page_synthese(p, info, stats, evolution, periode):
+def page_synthese(p, info, stats, evolution, periode, mois=None):
     p.entete("Synthèse globale", periode)
     total = stats["total"] or 1
     pct = lambda v: R._num(round(v / total * 100, 1))
-    p.kpi(0.6, 1.5, info["total"], "Interventions totales", NAVY)
+    # Même périmètre que les autres cases (le mois choisi, sinon toute la période)
+    p.kpi(0.6, 1.5, stats["total"], "Interventions" if mois else "Interventions totales", NAVY)
     p.kpi(3.7, 1.5, stats["manquees"], f"Manquées ({pct(stats['manquees'])} %)", ROUGE)
     p.kpi(6.8, 1.5, stats["partiels"], f"Badgeages partiels ({pct(stats['partiels'])} %)", ORANGE_TAUX)
     p.kpi(9.9, 1.5, stats["courtes"] + stats["longues"],
@@ -165,7 +166,7 @@ def page_synthese(p, info, stats, evolution, periode):
     p.texte(0.6, 3.1, "Évolution mensuelle", 13, True, NAVY)
     p.texte(8.5, 3.1, "Répartition par type", 13, True, NAVY)
     if evolution:
-        p.image(R.chart_evolution(evolution), 0.5, 3.45, largeur=7.6, hauteur=3.8)
+        p.image(R.chart_evolution(evolution, mois_choisi=mois), 0.5, 3.45, largeur=7.6, hauteur=3.8)
     p.image(R.chart_repartition(stats, legend=True), 8.6, 3.45, largeur=4.0, hauteur=3.8)
 
 
@@ -282,7 +283,7 @@ def generer_pdf(d):
 
     page_titre(_nouvelle_page(c, premiere=True), d["periode"])
     if "synthese" in sections:
-        page_synthese(_nouvelle_page(c), d["info"], d["stats"], d["evolution"], d["periode"])
+        page_synthese(_nouvelle_page(c), d["info"], d["stats"], d["evolution"], d["periode"], mois=d["mois"])
     if "classements" in sections:
         page_classements(_nouvelle_page(c), d["stats_list"], d["top_clients"], d["periode"])
     if "intervenants" in sections:
