@@ -154,26 +154,56 @@ def chart_top_intervenants(stats_list, n=10, min_interv=15):
     return _fig_to_stream(fig)
 
 
-def chart_intervenant_evolution(evolution):
-    labels = [mois_label(e["mois"]) for e in evolution]
-    fig, ax = plt.subplots(figsize=(6.0, 2.7))
-    x = range(len(labels))
-    bottom = [0] * len(labels)
-    ok_vals = [max(0, e["total"] - e["manquees"] - e["partiels"] - e["courtes"] - e["longues"] - e.get("na", 0))
-               for e in evolution]
-    for name, vals, color in [("Manquées",[e["manquees"] for e in evolution],C_MANQ),
-                              ("Badgeages partiels",[e["partiels"] for e in evolution],C_PART),
-                              ("Trop courtes",[e["courtes"] for e in evolution],C_COURT),
-                              ("Trop longues",[e["longues"] for e in evolution],C_LONG),
-                              ("Non renseigné",[e.get("na",0) for e in evolution],C_NA),
-                              ("Sans problème",ok_vals,C_OK)]:
-        ax.bar(x, vals, bottom=bottom, label=name, color=color, width=0.6)
-        bottom = [b + v for b, v in zip(bottom, vals)]
-    ax.set_xticks(list(x)); ax.set_xticklabels(labels, fontsize=9)
-    ax.legend(fontsize=7, loc="lower center", bbox_to_anchor=(0.5, 1.02),
-              ncol=3, frameon=False, columnspacing=0.9, handletextpad=0.4)
-    ax.spines[["top","right"]].set_visible(False)
+MOIS_COURTS = ["janv.", "févr.", "mars", "avr.", "mai", "juin",
+               "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+
+
+def mois_court(m):
+    y, mo = m.split("-")
+    return f"{MOIS_COURTS[int(mo)-1]}\n{y}"
+
+
+def _taux_mois(e):
+    probs = e["manquees"] + e["partiels"] + e["courtes"] + e["longues"]
+    return round(probs / e["total"] * 100, 1) if e["total"] else 0
+
+
+def chart_intervenant_evolution(evolution, mois_choisi=None):
+    """Problèmes par mois (barres empilées par type), taux du mois écrit au-dessus.
+    Les interventions sans problème ne sont pas dessinées : elles écrasaient tout."""
+    fig, ax = plt.subplots(figsize=(7.6, 2.75))
+    x = list(range(len(evolution)))
+    bas = [0] * len(evolution)
+    for nom, cle, couleur in [("Manquées", "manquees", C_MANQ),
+                              ("Badgeages partiels", "partiels", C_PART),
+                              ("Trop courtes", "courtes", C_COURT),
+                              ("Trop longues", "longues", C_LONG)]:
+        vals = [e[cle] or 0 for e in evolution]
+        ax.bar(x, vals, bottom=bas, label=nom, color=couleur, width=0.62,
+               edgecolor="white", linewidth=0.8)
+        bas = [b + v for b, v in zip(bas, vals)]
+    haut = max(bas + [1])
+    for i, e in enumerate(evolution):
+        ax.text(i, bas[i] + haut * 0.03, f"{_taux_mois(e):.0f} %".replace(".", ","),
+                ha="center", va="bottom", fontsize=8, color="#4B5563")
+        if mois_choisi and e["mois"] == mois_choisi:
+            ax.axvspan(i - 0.45, i + 0.45, color="#E8EAFB", zorder=0)
+    ax.set_xticks(x)
+    ax.set_xticklabels([mois_court(e["mois"]) for e in evolution], fontsize=8)
+    if mois_choisi:
+        for lbl, e in zip(ax.get_xticklabels(), evolution):
+            if e["mois"] == mois_choisi:
+                lbl.set_fontweight("bold")
+    ax.set_ylim(0, haut * 1.2)
+    ax.set_xlim(-0.6, max(len(evolution), 6) - 0.4)  # barres de largeur fixe même avec peu de mois
+    ax.set_ylabel("Interventions à problème", fontsize=8, color="#6B7280")
+    ax.tick_params(axis="y", labelsize=8, colors="#6B7280")
     ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.grid(axis="y", color="#EEF0F4", linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.legend(fontsize=7.5, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+              ncol=4, frameon=False, columnspacing=1.2, handletextpad=0.4)
     return _fig_to_stream(fig)
 
 
@@ -372,116 +402,152 @@ def slide_classements(prs, stats_list, top_clients, periode):
     return s
 
 
-def slide_intervenant(prs, nom, detail, moyenne_taux):
+VERT  = RGBColor(0x1E, 0x7A, 0x45)
+ROUGE = RGBColor(0xB3, 0x26, 0x1E)
+ORANGE_TAUX = RGBColor(0xB3, 0x5C, 0x00)
+
+
+def couleur_taux(t):
+    """Mêmes seuils que l'appli : vert < 5 %, orange 5–10 %, rouge ≥ 10 %."""
+    return ROUGE if t >= 10 else ORANGE_TAUX if t >= 5 else VERT
+
+
+def _mois_avant(m):
+    y, mo = map(int, m.split("-"))
+    mo -= 1
+    if mo == 0:
+        y, mo = y - 1, 12
+    return f"{y}-{mo:02d}"
+
+
+def _num(v):
+    return f"{v}".replace(".", ",")
+
+
+def _ligne(s, left, top, width, morceaux, size=13):
+    """Une ligne de texte composée de plusieurs morceaux (texte, gras, couleur)."""
+    box = s.shapes.add_textbox(left, top, width, Inches(0.38))
+    tf = box.text_frame; tf.word_wrap = True
+    p = tf.paragraphs[0]
+    for texte, gras, couleur in morceaux:
+        r = p.add_run(); r.text = texte
+        r.font.size = Pt(size); r.font.bold = gras; r.font.color.rgb = couleur; r.font.name = "Calibri"
+    return box
+
+
+def _tableau(s, left, top, width, entetes, lignes, largeurs):
+    """Petit tableau : en-tête navy, lignes alternées bleu clair."""
+    nb = len(lignes) + 1
+    t = s.shapes.add_table(nb, len(entetes), left, top, width, Inches(0.27) * nb).table
+    for j, w in enumerate(largeurs):
+        t.columns[j].width = Inches(w)
+    for i in range(nb):
+        t.rows[i].height = Inches(0.27)
+        for j in range(len(entetes)):
+            c = t.cell(i, j)
+            c.margin_left = c.margin_right = Inches(0.07)
+            c.margin_top = c.margin_bottom = Inches(0.02)
+            c.vertical_anchor = MSO_ANCHOR.MIDDLE
+            texte = entetes[j] if i == 0 else str(lignes[i - 1][j])
+            c.text = texte
+            p = c.text_frame.paragraphs[0]
+            p.alignment = PP_ALIGN.RIGHT if (j == len(entetes) - 1 and i > 0 and texte[:1].isdigit()) else PP_ALIGN.LEFT
+            for r in p.runs:
+                r.font.size = Pt(9.5 if i else 9); r.font.name = "Calibri"
+                r.font.bold = (i == 0)
+                r.font.color.rgb = WHITE if i == 0 else DARK
+            c.fill.solid()
+            c.fill.fore_color.rgb = NAVY if i == 0 else (RGBColor(0xEE, 0xF2, 0xF9) if i % 2 == 0 else WHITE)
+
+
+def slide_intervenant(prs, nom, detail, moyenne_taux, mois=None):
     s = _blank_slide(prs)
     g = detail["global"]
-    _entete(s, nom, "Rapport individuel")
+    evo = detail["evolution"]
+    periode = mois_label(mois) if mois else "toute la période"
+    _entete(s, nom, f"Rapport individuel · {periode}")
 
-    y = Inches(1.4)
-    _kpi_box(s, Inches(0.6), y, g["total"], "Interventions", NAVY)
-    _kpi_box(s, Inches(3.5), y, g["problemes"], f"À problèmes ({g['taux']}%)",
-             RED if g["taux"] > moyenne_taux else TEAL)
-    _kpi_box(s, Inches(6.4), y, g["manquees"], "Manquées", RED)
-    _kpi_box(s, Inches(9.3), y, g["nb_clients"], "Bénéficiaires suivis", NAVY)
+    # ── Chiffres clés ──
+    y = Inches(1.5)
+    for i, (val, lib, col) in enumerate([
+            (g["total"], "Interventions", NAVY),
+            (g["problemes"], f"À problèmes ({_num(g['taux'])} %)", couleur_taux(g["taux"])),
+            (g["manquees"], "Manquées", ROUGE if g["manquees"] else NAVY),
+            (g["nb_clients"], "Bénéficiaires suivis", NAVY)]):
+        _kpi_box(s, Inches(0.6 + i * 3.1), y, val, lib, col)
 
-    # Comparaison à la moyenne
+    # ── Comparaison à la moyenne + évolution vs mois précédent ──
     diff = round(g["taux"] - moyenne_taux, 1)
     if diff > 0:
-        txt = f"⚠ Taux supérieur de {diff} pts à la moyenne ({moyenne_taux}%)"
-        col = RED
+        cmp = [("Au-dessus de la moyenne : ", False, DARK), (f"+{_num(diff)} pts", True, ROUGE)]
+    elif diff < 0:
+        cmp = [("En dessous de la moyenne : ", False, DARK), (f"−{_num(abs(diff))} pts", True, VERT)]
     else:
-        txt = f"✓ Taux inférieur de {abs(diff)} pts à la moyenne ({moyenne_taux}%)"
-        col = RGBColor(0x1E, 0x88, 0x49)
-    _add_textbox(s, Inches(0.6), Inches(3.05), Inches(12), Inches(0.4),
-                 txt, size=14, bold=True, color=col)
+        cmp = [("Dans la moyenne", True, DARK)]
+    cmp.append((f"  (taux moyen des intervenants : {_num(moyenne_taux)} %)", False, GREY))
 
-    # Détail par type
-    _add_textbox(s, Inches(0.6), Inches(3.6), Inches(12), Inches(0.3),
-                 f"Manquées : {g['manquees']}   ·   Badgeages partiels : {g['partiels']}   ·   "
-                 f"Trop courtes : {g['courtes']}   ·   Trop longues : {g['longues']}"
-                 + (f"   ·   Non renseigné : {g.get('na', 0)}" if g.get('na') else ""),
-                 size=12, color=DARK)
-
-    evo = detail["evolution"]
-    if len(evo) > 1:
-        # Évolution (gauche) + répartition (droite)
-        _add_textbox(s, Inches(0.6), Inches(4.05), Inches(6), Inches(0.3),
-                     "Évolution mensuelle", size=13, bold=True, color=NAVY)
-        img = chart_intervenant_evolution(evo)
-        s.shapes.add_picture(img, Inches(0.4), Inches(4.45), height=Inches(2.75))
-
-        _add_textbox(s, Inches(8.9), Inches(4.05), Inches(4), Inches(0.3),
-                     "Répartition", size=13, bold=True, color=NAVY)
-        img2 = chart_repartition(g, legend=True)
-        s.shapes.add_picture(img2, Inches(8.7), Inches(4.4), height=Inches(2.7))
-    else:
-        # Un seul mois : camembert centré
-        _add_textbox(s, Inches(0.6), Inches(4.05), Inches(6), Inches(0.3),
-                     "Répartition", size=13, bold=True, color=NAVY)
-        img2 = chart_repartition(g, legend=True)
-        s.shapes.add_picture(img2, Inches(4.6), Inches(4.3), height=Inches(2.8))
-    return s
-
-
-def slide_mensuel(prs, mois_data):
-    s = _blank_slide(prs)
-    _entete(s, mois_label(mois_data["mois"]), "Bilan mensuel")
-
-    total = mois_data["total"] or 1
-    y = Inches(1.4)
-    _kpi_box(s, Inches(0.6), y, mois_data["total"], "Interventions", NAVY)
-    _kpi_box(s, Inches(3.5), y, mois_data["problemes"],
-             f"À problèmes ({mois_data['taux']}%)", AMBER)
-    _kpi_box(s, Inches(6.4), y, mois_data["manquees"], "Manquées", RED)
-    _kpi_box(s, Inches(9.3), y, mois_data["courtes"] + mois_data["longues"],
-             "Durée incorrecte", BLUE)
-
-    # Variation vs mois précédent
-    if mois_data.get("variation") is not None:
-        v = mois_data["variation"]
-        if v > 0:
-            txt, col = f"▲ Taux de problèmes en hausse de {v} pts vs mois précédent", RED
-        elif v < 0:
-            txt, col = f"▼ Taux de problèmes en baisse de {abs(v)} pts vs mois précédent", RGBColor(0x1E,0x88,0x49)
+    par_mois = {e["mois"]: e for e in evo}
+    actuel = mois or (evo[-1]["mois"] if evo else None)
+    precedent = _mois_avant(actuel) if actuel else None
+    if actuel in par_mois and precedent in par_mois:
+        t1, t0 = _taux_mois(par_mois[actuel]), _taux_mois(par_mois[precedent])
+        e = round(t1 - t0, 1)
+        cmp.append(("      Évolution ", False, DARK))
+        cmp.append((f"{mois_label(actuel)} / {mois_label(precedent)} : ", False, GREY))
+        if abs(e) < 0.5:
+            cmp.append(("stable", True, DARK))
+        elif e > 0:
+            cmp.append((f"▲ +{_num(e)} pts (se dégrade)", True, ROUGE))
         else:
-            txt, col = "= Taux de problèmes stable vs mois précédent", GREY
+            cmp.append((f"▼ −{_num(abs(e))} pts (s'améliore)", True, VERT))
+    _ligne(s, Inches(0.6), Inches(3.12), Inches(12.2), cmp, size=13)
+
+    _ligne(s, Inches(0.6), Inches(3.52), Inches(12.2), [
+        ("Détail : ", True, NAVY),
+        (f"{g['manquees']} manquée(s)  ·  {g['partiels']} badgeage(s) partiel(s)  ·  "
+         f"{g['courtes']} trop courte(s)  ·  {g['longues']} trop longue(s)", False, DARK)], size=12)
+
+    # ── Graphique : 12 derniers mois jusqu'au mois choisi ──
+    _add_textbox(s, Inches(0.6), Inches(4.0), Inches(7), Inches(0.3),
+                 "Problèmes par mois", size=13, bold=True, color=NAVY)
+    serie = [e for e in evo if not mois or e["mois"] <= mois][-12:]
+    if serie:
+        img = chart_intervenant_evolution(serie, mois_choisi=mois)
+        pic = s.shapes.add_picture(img, Inches(0.45), Inches(4.3), height=Inches(3.05))
+        if pic.width > Inches(7.4):  # garder la colonne de droite libre
+            ratio = Inches(7.4) / pic.width
+            pic.width = Inches(7.4); pic.height = int(pic.height * ratio)
+
+    # ── Bénéficiaires les plus touchés ──
+    x = Inches(8.1); w = 4.65
+    _add_textbox(s, x, Inches(4.0), Inches(w), Inches(0.3),
+                 "Bénéficiaires les plus touchés", size=13, bold=True, color=NAVY)
+    clients = detail.get("top_clients") or []
+    if clients:
+        _tableau(s, x, Inches(4.33), Inches(w), ["Bénéficiaire", "Problèmes"],
+                 [(c["client"][:38], c["problemes"]) for c in clients], [3.65, 1.0])
+        y_ano = 4.33 + 0.27 * (len(clients) + 1) + 0.18
     else:
-        txt, col = "Premier mois de la période — pas de comparaison disponible", GREY
-    _add_textbox(s, Inches(0.6), Inches(3.2), Inches(12), Inches(0.5),
-                 txt, size=15, bold=True, color=col)
+        _add_textbox(s, x, Inches(4.33), Inches(w), Inches(0.3), "Aucun problème sur la période.", size=11, color=GREY)
+        y_ano = 4.8
 
-    # Détail par type (colonne gauche)
-    _add_textbox(s, Inches(0.6), Inches(4.1), Inches(5), Inches(0.4),
-                 "Détail par type de problème", size=14, bold=True, color=NAVY)
-    details = [
-        ("Manquées", mois_data["manquees"], C_MANQ),
-        ("Badgeages partiels", mois_data["partiels"], C_PART),
-        ("Trop courtes", mois_data["courtes"], C_COURT),
-        ("Trop longues", mois_data["longues"], C_LONG),
-        ("Non renseigné", mois_data.get("na", 0), C_NA),
-    ]
-    yy = 4.7
-    for label, val, hexcol in details:
-        rgb = RGBColor(int(hexcol[1:3],16), int(hexcol[3:5],16), int(hexcol[5:7],16))
-        dot = s.shapes.add_shape(9, Inches(0.7), Inches(yy+0.05), Inches(0.18), Inches(0.18))
-        dot.fill.solid(); dot.fill.fore_color.rgb = rgb; dot.line.fill.background(); dot.shadow.inherit=False
-        _add_textbox(s, Inches(1.0), Inches(yy-0.08), Inches(3), Inches(0.4),
-                     f"{label} : {val}", size=13, color=DARK)
-        yy += 0.5
-
-    # Camembert (droite)
-    img = chart_repartition({
-        "total": mois_data["total"], "na": mois_data.get("na", 0),
-        "manquees": mois_data["manquees"], "partiels": mois_data["partiels"],
-        "courtes": mois_data["courtes"], "longues": mois_data["longues"],
-    })
-    s.shapes.add_picture(img, Inches(7.4), Inches(3.9), width=Inches(5.0))
+    # ── Dernières anomalies ──
+    dernieres = detail.get("dernieres") or []
+    if dernieres and y_ano < 6.4:
+        _add_textbox(s, x, Inches(y_ano), Inches(w), Inches(0.3),
+                     "Dernières anomalies", size=13, bold=True, color=NAVY)
+        place = int((7.35 - (y_ano + 0.33)) / 0.27) - 1
+        lignes = []
+        for d in dernieres[:max(place, 1)]:
+            dp = (d.get("date_prevue") or "")
+            date = f"{dp[8:10]}/{dp[5:7]}" if len(dp) >= 10 else ""
+            ecart = d.get("diff_minutes")
+            ecart = f"{'+' if ecart > 0 else '−'}{abs(round(ecart))} min" if isinstance(ecart, (int, float)) else ""
+            lignes.append((date, (d.get("client") or "")[:24], d.get("type_probleme") or "", ecart))
+        _tableau(s, x, Inches(y_ano + 0.33), Inches(w), ["Date", "Bénéficiaire", "Type", "Écart"],
+                 lignes, [0.6, 1.95, 1.35, 0.75])
     return s
 
-
-# ─────────────────────────────────────────────────────────
-# Assemblage
-# ─────────────────────────────────────────────────────────
 
 def generer_rapport(sections, mois=None, intervenants=None):
     """
@@ -533,8 +599,8 @@ def generer_rapport(sections, mois=None, intervenants=None):
             choisis = [st for st in stats_list if st["problemes"] > 0]
 
         for st in choisis:
-            detail = db.detail_intervenant(st["intervenant"])
-            slide_intervenant(prs, st["intervenant"], detail, moyenne)
+            detail = db.detail_intervenant(st["intervenant"], mois=mois)
+            slide_intervenant(prs, st["intervenant"], detail, moyenne, mois=mois)
 
     if "mensuel" in sections:
         for md in db.stats_mensuelles_detaillees():
