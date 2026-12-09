@@ -76,7 +76,7 @@ def _fig_to_stream(fig):
     return buf
 
 
-def chart_evolution(evolution):
+def chart_evolution(evolution, mois_choisi=None):
     labels = [mois_court(e["mois"]) for e in evolution]
     fig, ax = plt.subplots(figsize=(7, 3.4))
     x = range(len(labels))
@@ -97,6 +97,11 @@ def chart_evolution(evolution):
         bottom = [b + v for b, v in zip(bottom, vals)]
     ax.set_xticks(list(x))
     ax.set_xticklabels(labels, rotation=0, fontsize=8)
+    if mois_choisi:  # mois du rapport surligné
+        for i, e in enumerate(evolution):
+            if e["mois"] == mois_choisi:
+                ax.axvspan(i - 0.45, i + 0.45, color="#E8EAFB", zorder=0)
+                ax.get_xticklabels()[i].set_fontweight("bold")
     ax.legend(fontsize=8, loc="lower center", bbox_to_anchor=(0.5, 1.02),
               ncol=3, frameon=False, columnspacing=1.0, handletextpad=0.4)
     ax.spines[["top", "right"]].set_visible(False)
@@ -336,7 +341,7 @@ def _entete(s, titre, sous_titre=""):
     _rect(s, Inches(0.6), Inches(1.32), Inches(12.13), Pt(1.2), RGBColor(0xE0,0xE3,0xEA))
 
 
-def slide_synthese(prs, info, stats, evolution, periode):
+def slide_synthese(prs, info, stats, evolution, periode, mois=None):
     s = _blank_slide(prs)
     _entete(s, "Synthèse globale", periode)
 
@@ -345,7 +350,8 @@ def slide_synthese(prs, info, stats, evolution, periode):
 
     # KPIs
     y = Inches(1.4)
-    _kpi_box(s, Inches(0.6), y, info["total"], "Interventions totales", NAVY)
+    # Même périmètre que les autres cases (le mois choisi, sinon toute la période)
+    _kpi_box(s, Inches(0.6), y, stats["total"], "Interventions" if mois else "Interventions totales", NAVY)
     _kpi_box(s, Inches(3.5), y, stats["manquees"],
              f"Manquées ({round(stats['manquees']/total*100,1)}%)", RED)
     _kpi_box(s, Inches(6.4), y, stats["partiels"],
@@ -355,7 +361,7 @@ def slide_synthese(prs, info, stats, evolution, periode):
 
     # Graphiques
     if evolution:
-        img = chart_evolution(evolution)
+        img = chart_evolution(evolution, mois_choisi=mois)
         s.shapes.add_picture(img, Inches(0.5), Inches(3.2), width=Inches(7.6))
     img2 = chart_repartition(stats, legend=True)
     s.shapes.add_picture(img2, Inches(8.4), Inches(3.2), width=Inches(4.4))
@@ -666,7 +672,7 @@ def generer_rapport(sections, mois=None, intervenants=None, format="pptx"):
 
     slide_titre(prs, d["periode"])
     if "synthese" in sections:
-        slide_synthese(prs, d["info"], d["stats"], d["evolution"], d["periode"])
+        slide_synthese(prs, d["info"], d["stats"], d["evolution"], d["periode"], mois=mois)
     if "classements" in sections:
         slide_classements(prs, d["stats_list"], d["top_clients"], d["periode"])
     if "intervenants" in sections:
