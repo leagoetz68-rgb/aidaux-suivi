@@ -48,6 +48,15 @@ LOGO = os.path.join(BASE, "static", "logo.svg")  # SVG non supporté par pptx �
 LOGO_PNG = os.path.join(BASE, "static", "icon_preview.png")
 
 
+MOIS_COURTS = ["janv.", "févr.", "mars", "avr.", "mai", "juin",
+               "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+
+
+def mois_court(m):
+    y, mo = m.split("-")
+    return f"{MOIS_COURTS[int(mo)-1]}\n{y}"
+
+
 def mois_label(m):
     if not m:
         return ""
@@ -61,14 +70,14 @@ def mois_label(m):
 
 def _fig_to_stream(fig):
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=150, bbox_inches="tight", facecolor="white")
+    fig.savefig(buf, format="png", dpi=130, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     buf.seek(0)
     return buf
 
 
 def chart_evolution(evolution):
-    labels = [mois_label(e["mois"]) for e in evolution]
+    labels = [mois_court(e["mois"]) for e in evolution]
     fig, ax = plt.subplots(figsize=(7, 3.4))
     x = range(len(labels))
     bottom = [0] * len(labels)
@@ -87,7 +96,7 @@ def chart_evolution(evolution):
         ax.bar(x, vals, bottom=bottom, label=name, color=color, width=0.6)
         bottom = [b + v for b, v in zip(bottom, vals)]
     ax.set_xticks(list(x))
-    ax.set_xticklabels(labels, rotation=0, fontsize=9)
+    ax.set_xticklabels(labels, rotation=0, fontsize=8)
     ax.legend(fontsize=8, loc="lower center", bbox_to_anchor=(0.5, 1.02),
               ncol=3, frameon=False, columnspacing=1.0, handletextpad=0.4)
     ax.spines[["top", "right"]].set_visible(False)
@@ -152,15 +161,6 @@ def chart_top_intervenants(stats_list, n=10, min_interv=15):
     ax.spines[["top", "right"]].set_visible(False)
     ax.tick_params(labelsize=8)
     return _fig_to_stream(fig)
-
-
-MOIS_COURTS = ["janv.", "févr.", "mars", "avr.", "mai", "juin",
-               "juil.", "août", "sept.", "oct.", "nov.", "déc."]
-
-
-def mois_court(m):
-    y, mo = m.split("-")
-    return f"{MOIS_COURTS[int(mo)-1]}\n{y}"
 
 
 def _taux_mois(e):
@@ -357,7 +357,7 @@ def slide_synthese(prs, info, stats, evolution, periode):
     if evolution:
         img = chart_evolution(evolution)
         s.shapes.add_picture(img, Inches(0.5), Inches(3.2), width=Inches(7.6))
-    img2 = chart_repartition(stats)
+    img2 = chart_repartition(stats, legend=True)
     s.shapes.add_picture(img2, Inches(8.4), Inches(3.2), width=Inches(4.4))
 
     _add_textbox(s, Inches(0.6), Inches(3.0), Inches(7), Inches(0.4),
@@ -549,19 +549,68 @@ def slide_intervenant(prs, nom, detail, moyenne_taux, mois=None):
     return s
 
 
-def generer_rapport(sections, mois=None, intervenants=None):
-    """
-    sections : liste parmi ['synthese','classements','intervenants','mensuel']
-    mois : filtre optionnel (YYYY-MM) pour la synthèse/classements
-    intervenants : liste optionnelle de noms. Si fournie, les fiches ne concernent
-                   que ces intervenants (même sans problème). Sinon, tous ceux
-                   ayant au moins un problème.
-    Retourne un BytesIO du .pptx.
-    """
-    prs = Presentation()
-    prs.slide_width = SLIDE_W
-    prs.slide_height = SLIDE_H
+def slide_mensuel(prs, mois_data):
+    s = _blank_slide(prs)
+    _entete(s, mois_label(mois_data["mois"]), "Bilan mensuel")
 
+    total = mois_data["total"] or 1
+    y = Inches(1.4)
+    _kpi_box(s, Inches(0.6), y, mois_data["total"], "Interventions", NAVY)
+    _kpi_box(s, Inches(3.5), y, mois_data["problemes"],
+             f"À problèmes ({mois_data['taux']}%)", AMBER)
+    _kpi_box(s, Inches(6.4), y, mois_data["manquees"], "Manquées", RED)
+    _kpi_box(s, Inches(9.3), y, mois_data["courtes"] + mois_data["longues"],
+             "Durée incorrecte", BLUE)
+
+    # Variation vs mois précédent
+    if mois_data.get("variation") is not None:
+        v = mois_data["variation"]
+        if v > 0:
+            txt, col = f"▲ Taux de problèmes en hausse de {v} pts vs mois précédent", RED
+        elif v < 0:
+            txt, col = f"▼ Taux de problèmes en baisse de {abs(v)} pts vs mois précédent", RGBColor(0x1E,0x88,0x49)
+        else:
+            txt, col = "= Taux de problèmes stable vs mois précédent", GREY
+    else:
+        txt, col = "Premier mois de la période — pas de comparaison disponible", GREY
+    _add_textbox(s, Inches(0.6), Inches(3.2), Inches(12), Inches(0.5),
+                 txt, size=15, bold=True, color=col)
+
+    # Détail par type (colonne gauche)
+    _add_textbox(s, Inches(0.6), Inches(4.1), Inches(5), Inches(0.4),
+                 "Détail par type de problème", size=14, bold=True, color=NAVY)
+    details = [
+        ("Manquées", mois_data["manquees"], C_MANQ),
+        ("Badgeages partiels", mois_data["partiels"], C_PART),
+        ("Trop courtes", mois_data["courtes"], C_COURT),
+        ("Trop longues", mois_data["longues"], C_LONG),
+        ("Non renseigné", mois_data.get("na", 0), C_NA),
+    ]
+    yy = 4.7
+    for label, val, hexcol in details:
+        rgb = RGBColor(int(hexcol[1:3],16), int(hexcol[3:5],16), int(hexcol[5:7],16))
+        dot = s.shapes.add_shape(9, Inches(0.7), Inches(yy+0.05), Inches(0.18), Inches(0.18))
+        dot.fill.solid(); dot.fill.fore_color.rgb = rgb; dot.line.fill.background(); dot.shadow.inherit=False
+        _add_textbox(s, Inches(1.0), Inches(yy-0.08), Inches(3), Inches(0.4),
+                     f"{label} : {val}", size=13, color=DARK)
+        yy += 0.5
+
+    # Camembert (droite)
+    img = chart_repartition({
+        "total": mois_data["total"], "na": mois_data.get("na", 0),
+        "manquees": mois_data["manquees"], "partiels": mois_data["partiels"],
+        "courtes": mois_data["courtes"], "longues": mois_data["longues"],
+    }, legend=True)
+    s.shapes.add_picture(img, Inches(7.4), Inches(3.9), width=Inches(5.0))
+    return s
+
+
+# ─────────────────────────────────────────────────────────
+# Assemblage
+# ─────────────────────────────────────────────────────────
+
+def collecter_donnees(sections, mois=None, intervenants=None):
+    """Rassemble toutes les données du rapport (communes au PowerPoint et au PDF)."""
     info = db.get_global_info()
     periode = ""
     if info["period_min"] and info["period_max"]:
@@ -572,38 +621,59 @@ def generer_rapport(sections, mois=None, intervenants=None):
     if mois:
         periode = f"Mois : {mois_label(mois)}"
 
-    slide_titre(prs, periode)
+    d = {"sections": sections, "mois": mois, "info": info, "periode": periode,
+         "stats": db.get_stats(mois=mois), "evolution": db.get_monthly_evolution()}
 
-    stats = db.get_stats(mois=mois)
-    evolution = db.get_monthly_evolution()
-
-    if "synthese" in sections:
-        slide_synthese(prs, info, stats, evolution, periode)
-
+    if "classements" in sections or "intervenants" in sections:
+        d["stats_list"] = db.stats_par_intervenant(mois=mois)
     if "classements" in sections:
-        stats_list = db.stats_par_intervenant(mois=mois)
-        top_clients = db.top_clients_problemes(mois=mois, limit=10)
-        slide_classements(prs, stats_list, top_clients, periode)
-
+        d["top_clients"] = db.top_clients_problemes(mois=mois, limit=10)
     if "intervenants" in sections:
-        stats_list = db.stats_par_intervenant(mois=mois)
-        # Moyenne globale des taux (sur tous, pour la comparaison)
-        moyenne = round(sum(s["taux"] for s in stats_list) / len(stats_list), 1) if stats_list else 0
-
+        stats_list = d["stats_list"]
+        d["moyenne"] = round(sum(x["taux"] for x in stats_list) / len(stats_list), 1) if stats_list else 0
         if intervenants:
-            # Sélection précise : on garde l'ordre choisi, on inclut même sans problème
+            # Sélection précise : on inclut même sans problème
             voulus = set(intervenants)
-            choisis = [st for st in stats_list if st["intervenant"] in voulus]
+            choisis = [x for x in stats_list if x["intervenant"] in voulus]
         else:
             # Tous ceux ayant au moins un problème (triés par gravité)
-            choisis = [st for st in stats_list if st["problemes"] > 0]
-
-        for st in choisis:
-            detail = db.detail_intervenant(st["intervenant"], mois=mois)
-            slide_intervenant(prs, st["intervenant"], detail, moyenne, mois=mois)
-
+            choisis = [x for x in stats_list if x["problemes"] > 0]
+        details = db.details_intervenants([x["intervenant"] for x in choisis], mois=mois)
+        d["fiches"] = [(x["intervenant"], details[x["intervenant"]]) for x in choisis]
     if "mensuel" in sections:
-        for md in db.stats_mensuelles_detaillees():
+        d["mensuel"] = db.stats_mensuelles_detaillees()
+    return d
+
+
+def generer_rapport(sections, mois=None, intervenants=None, format="pptx"):
+    """
+    sections : liste parmi ['synthese','classements','intervenants','mensuel']
+    mois : filtre optionnel (YYYY-MM)
+    intervenants : liste optionnelle de noms. Si fournie, les fiches ne concernent
+                   que ces intervenants (même sans problème). Sinon, tous ceux
+                   ayant au moins un problème.
+    format : "pptx" (PowerPoint) ou "pdf".
+    Retourne un BytesIO.
+    """
+    d = collecter_donnees(sections, mois=mois, intervenants=intervenants)
+    if format == "pdf":
+        import rapport_pdf
+        return rapport_pdf.generer_pdf(d)
+
+    prs = Presentation()
+    prs.slide_width = SLIDE_W
+    prs.slide_height = SLIDE_H
+
+    slide_titre(prs, d["periode"])
+    if "synthese" in sections:
+        slide_synthese(prs, d["info"], d["stats"], d["evolution"], d["periode"])
+    if "classements" in sections:
+        slide_classements(prs, d["stats_list"], d["top_clients"], d["periode"])
+    if "intervenants" in sections:
+        for nom, detail in d["fiches"]:
+            slide_intervenant(prs, nom, detail, d["moyenne"], mois=mois)
+    if "mensuel" in sections:
+        for md in d["mensuel"]:
             slide_mensuel(prs, md)
 
     buf = io.BytesIO()
