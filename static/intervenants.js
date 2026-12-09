@@ -6,6 +6,20 @@ let moyenneTaux = 0;
 let emails = {};         // { intervenant: email }
 let exclus = new Set();  // intervenants exclus des relances
 let graphique = null;
+let listeMois = [];      // mois disponibles, du plus récent au plus ancien
+let evolution = {};      // { intervenant: écart de taux en points vs mois précédent }
+let moisCompares = null; // { actuel, precedent }
+
+// Pastille de taux sur 3 niveaux (mêmes seuils que le suivi mensuel)
+function classeTaux(t) {
+  return t >= 10 ? "taux-rouge" : t >= 5 ? "taux-orange" : "taux-vert";
+}
+
+function moisPrecedent(m) {
+  let [y, mo] = m.split("-").map(Number);
+  mo -= 1; if (mo === 0) { mo = 12; y -= 1; }
+  return `${y}-${String(mo).padStart(2, "0")}`;
+}
 
 function moisLabel(m) {
   const noms = ["janv.","févr.","mars","avr.","mai","juin","juil.","août","sept.","oct.","nov.","déc."];
@@ -32,6 +46,7 @@ async function getJson(url) {
 
 async function init() {
   document.getElementById("f-mois").addEventListener("change", charger);
+  document.getElementById("f-sans-email").addEventListener("change", afficher);
   let minuterie = null;
   document.getElementById("f-search").addEventListener("input", () => {
     clearTimeout(minuterie);
@@ -50,7 +65,8 @@ async function init() {
       getJson("/api/intervenant_exclusion"),
     ]);
     const selM = document.getElementById("f-mois");
-    (mois || []).forEach(m => selM.add(new Option(moisLabel(m), m)));
+    listeMois = (mois || []).slice().sort().reverse();
+    listeMois.forEach(m => selM.add(new Option(moisLabel(m), m)));
     emails = em || {};
     exclus = new Set(ex || []);
   } catch (e) {
@@ -67,6 +83,7 @@ async function charger() {
     const d = await getJson("/api/stats_intervenants" + (mois ? "?mois=" + encodeURIComponent(mois) : ""));
     donnees = d.intervenants || [];
     moyenneTaux = d.moyenne_taux || 0;
+    await chargerEvolution(mois);
     afficher();
   } catch (e) {
     console.error(e);
@@ -75,34 +92,88 @@ async function charger() {
   }
 }
 
+// Évolution du taux : mois choisi comparé au mois d'avant.
+// Avec « Tous les mois » : dernier mois disponible comparé au précédent.
+async function chargerEvolution(mois) {
+  evolution = {}; moisCompares = null;
+  const actuel = mois || listeMois[0];
+  if (!actuel) return majLegendeEvolution();
+  const precedent = moisPrecedent(actuel);
+  if (!listeMois.includes(precedent)) return majLegendeEvolution();
+  try {
+    const [a, p] = await Promise.all([
+      mois ? Promise.resolve({ intervenants: donnees })
+           : getJson("/api/stats_intervenants?mois=" + encodeURIComponent(actuel)),
+      getJson("/api/stats_intervenants?mois=" + encodeURIComponent(precedent)),
+    ]);
+    const avant = {};
+    (p.intervenants || []).forEach(x => { if (x.total > 0) avant[x.intervenant] = x.taux; });
+    (a.intervenants || []).forEach(x => {
+      if (x.total > 0 && x.intervenant in avant) {
+        evolution[x.intervenant] = Math.round((x.taux - avant[x.intervenant]) * 10) / 10;
+      }
+    });
+    moisCompares = { actuel, precedent };
+  } catch (e) {
+    console.error(e);
+  }
+  majLegendeEvolution();
+}
+
+function majLegendeEvolution() {
+  const el = document.getElementById("evo-legende");
+  if (!el) return;
+  el.innerHTML = moisCompares
+    ? `Flèche : évolution du taux de <strong>${moisLabel(moisCompares.actuel)}</strong> par rapport à ${moisLabel(moisCompares.precedent)}
+       (<span class="evo pire" style="margin:0">▲ se dégrade</span>, <span class="evo mieux" style="margin:0">▼ s'améliore</span>)`
+    : "";
+}
+
+function badgeEvolution(nom) {
+  if (!(nom in evolution)) return "";
+  const e = evolution[nom];
+  const titre = moisCompares ? `${moisLabel(moisCompares.actuel)} par rapport à ${moisLabel(moisCompares.precedent)}` : "";
+  if (Math.abs(e) < 0.5) return `<span class="evo egal" title="Stable : ${titre}">=</span>`;
+  const v = String(Math.abs(e)).replace(".", ",");
+  return e > 0
+    ? `<span class="evo pire" title="Se dégrade : ${titre}">▲ +${v} pt</span>`
+    : `<span class="evo mieux" title="S'améliore : ${titre}">▼ −${v} pt</span>`;
+}
+
 function afficher() {
   const terme = normaliser(document.getElementById("f-search").value.trim());
-  const liste = terme ? donnees.filter(d => normaliser(d.intervenant).includes(terme)) : donnees;
+  const sansEmail = document.getElementById("f-sans-email").checked;
+  const liste = donnees.filter(d =>
+    (!terme || normaliser(d.intervenant).includes(terme)) &&
+    (!sansEmail || !emails[d.intervenant]));
   const tbody = document.getElementById("table-body");
 
+  const nbSansEmail = donnees.filter(d => !emails[d.intervenant]).length;
   document.getElementById("count").textContent =
-    `${liste.length} intervenant${liste.length > 1 ? "s" : ""} · taux moyen ${moyenneTaux} %`;
+    `${liste.length} intervenant${liste.length > 1 ? "s" : ""} · taux moyen ${moyenneTaux} %` +
+    (nbSansEmail ? ` · ${nbSansEmail} sans e-mail` : "");
 
   if (!liste.length) {
     tbody.innerHTML = `<tr><td colspan="11" class="empty-state">${
-      terme ? "Aucun intervenant ne correspond à cette recherche." : "Aucune donnée pour cette période."}</td></tr>`;
+      (terme || sansEmail) ? "Aucun intervenant ne correspond à ces filtres." : "Aucune donnée pour cette période."}</td></tr>`;
     return;
   }
 
   tbody.innerHTML = liste.map(d => {
     const nom = escapeHtml(d.intervenant);
-    const classeTaux = d.taux > moyenneTaux ? "taux-high" : "taux-ok";
+    const aEmail = !!emails[d.intervenant];
     return `
     <tr>
-      <td><button class="btn-link" data-fiche="${nom}" title="Voir la fiche détaillée">${nom}</button></td>
+      <td><button class="btn-link" data-fiche="${nom}" title="Voir la fiche détaillée">${nom}</button>${
+        aEmail ? "" : `<span class="sans-email" title="Pas d'adresse : cet intervenant ne reçoit pas les relances">pas d'e-mail</span>`}</td>
       <td>${d.total}</td>
       <td>${d.problemes}</td>
-      <td><span class="taux-badge ${classeTaux}">${d.taux} %</span></td>
+      <td style="white-space:nowrap"><span class="taux-badge ${classeTaux(d.taux)}">${d.taux} %</span>${badgeEvolution(d.intervenant)}</td>
       <td>${d.manquees}</td>
       <td>${d.partiels}</td>
       <td>${d.courtes}</td>
       <td>${d.longues}</td>
-      <td><input type="email" class="email-input" data-nom="${nom}" value="${escapeHtml(emails[d.intervenant] || "")}"
+      <td><input type="email" class="email-input${aEmail ? "" : " vide"}" data-nom="${nom}" value="${escapeHtml(emails[d.intervenant] || "")}"
                  placeholder="adresse e-mail"
                  style="min-width:210px;border:1px solid var(--border);border-radius:8px;padding:6px 9px;font-size:13px;font-family:inherit" /></td>
       <td style="text-align:center"><input type="checkbox" class="exclu-input" data-nom="${nom}"
@@ -130,6 +201,8 @@ async function enregistrerEmail(el) {
     });
     if (!r.ok) throw new Error(r.status);
     emails[intervenant] = email;
+    el.classList.remove("vide");
+    el.closest("tr").querySelector(".sans-email")?.remove();
     el.style.borderColor = "#1E8849";
     setTimeout(() => { el.style.borderColor = ""; }, 1200);
   } catch (e) {
