@@ -12,7 +12,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{% block title %}Aid'aux suivi{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg" />
-  <link rel="stylesheet" href="/static/style.css?v=17" />
+  <link rel="stylesheet" href="/static/style.css?v=18" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -30,31 +30,31 @@
     </div>
     <nav class="sidebar-nav">
       <a href="/"              class="nav-item {{ 'active' if page=='accueil' }}">
-        <span class="nav-ico">🏠</span> Accueil
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10"/></svg></span> Accueil
       </a>
       <a href="/import"        class="nav-item {{ 'active' if page=='import' }}">
-        <span class="nav-ico">📥</span> Importer des données
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span> Importer des données
       </a>
       <a href="/interventions" class="nav-item {{ 'active' if page=='interventions' }}">
-        <span class="nav-ico">📋</span> Interventions
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h4"/></svg></span> Interventions
       </a>
       <a href="/intervenants"  class="nav-item {{ 'active' if page=='intervenants' }}">
-        <span class="nav-ico">👤</span> Par intervenant
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-1a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v1"/><circle cx="12" cy="7" r="4"/></svg></span> Par intervenant
       </a>
       <a href="/mensuel"       class="nav-item {{ 'active' if page=='mensuel' }}">
-        <span class="nav-ico">📅</span> Suivi mensuel
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg></span> Suivi mensuel
       </a>
      <a href="/rapports"      class="nav-item {{ 'active' if page=='rapports' }}">
-        <span class="nav-ico">📊</span> Rapports &amp; Export
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span> Rapports &amp; Export
       </a>
       <a href="/reponses"      class="nav-item {{ 'active' if page=='reponses' }}">
-        <span class="nav-ico">✉️</span> Relances anomalies de badgeage
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span> Relances anomalies de badgeage
       </a>
       <a href="/absences"      class="nav-item {{ 'active' if page=='absences' }}">
-        <span class="nav-ico">🗓️</span> Absences intervenants
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h3M8 17h3"/></svg></span> Absences intervenants
       </a>
       <a href="/alertes"       class="nav-item {{ 'active' if page=='alertes' }}">
-        <span class="nav-ico">🚨</span> Alertes critiques
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/></svg></span> Alertes critiques
       </a>
     </nav>
     <div class="sidebar-footer">
