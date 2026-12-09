@@ -192,7 +192,8 @@ def parse_csv_to_rows(filepath):
             "fin_reelle": clean(row.get("fin_reelle", "")),
             "timing": clean(row["Timing"]),
             "diff_minutes": diff,
-            "type_probleme": row["type_probleme"] if row["type_probleme"] else None,
+            # pandas transforme le « vide » en NaN (un nombre) : on ne garde qu'un vrai texte
+            "type_probleme": row["type_probleme"] if isinstance(row["type_probleme"], str) and row["type_probleme"] else None,
         })
 
     return rows
