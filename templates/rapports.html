@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block page_title %}Rapports &amp; Export{% endblock %}
-{% block page_subtitle %}Générez un rapport PowerPoint professionnel, prêt à présenter.{% endblock %}
+{% block page_subtitle %}Générez un rapport PowerPoint ou PDF, prêt à présenter ou à imprimer.{% endblock %}
 
 {% block content %}
 
 <div class="card">
   <h3>Contenu du rapport</h3>
-  <p style="color:var(--text-muted);margin-bottom:16px">Cochez les sections à inclure dans le PowerPoint.</p>
+  <p style="color:var(--text-muted);margin-bottom:16px">Cochez les sections à inclure dans le rapport.</p>
 
   <div class="report-options">
     <label class="report-opt">
@@ -40,13 +40,22 @@
     </div>
   </div>
 
-  <div class="filter-group" style="margin-top:20px;max-width:260px">
-    <label>Limiter à un mois (optionnel)</label>
-    <select id="f-mois"><option value="">Toute la période</option></select>
+  <div style="display:flex; gap:28px; flex-wrap:wrap; margin-top:20px; align-items:flex-end;">
+    <div class="filter-group" style="max-width:260px">
+      <label>Limiter à un mois (optionnel)</label>
+      <select id="f-mois"><option value="">Toute la période</option></select>
+    </div>
+    <div class="filter-group">
+      <label>Format</label>
+      <div style="display:flex; gap:18px; padding:8px 0;">
+        <label class="radio-line"><input type="radio" name="format" value="pdf" checked /> PDF (à imprimer ou envoyer)</label>
+        <label class="radio-line"><input type="radio" name="format" value="pptx" /> PowerPoint (modifiable)</label>
+      </div>
+    </div>
   </div>
 
   <button class="btn-primary" id="btn-generate" style="margin-top:22px">
-    📊 Générer le PowerPoint
+    Générer le rapport
   </button>
   <p id="gen-status" style="margin-top:14px;color:var(--text-muted)"></p>
 </div>
@@ -54,5 +63,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/rapports.js?v=16"></script>
+<script src="/static/rapports.js?v=17"></script>
 {% endblock %}
