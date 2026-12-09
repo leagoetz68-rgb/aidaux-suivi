@@ -567,8 +567,17 @@ def api_rapport_pptx():
     mois = request.args.get("mois") or None
     intervenants = request.args.getlist("intervenant") or None
 
-    buf = reports.generer_rapport(sections, mois=mois, intervenants=intervenants)
+    fmt = "pdf" if request.args.get("format") == "pdf" else "pptx"
+
+    try:
+        buf = reports.generer_rapport(sections, mois=mois, intervenants=intervenants, format=fmt)
+    except Exception as e:
+        app.logger.exception("Génération du rapport impossible")
+        return jsonify({"error": f"{type(e).__name__} : {e}"}), 500
     suffixe = f"_{mois}" if mois else ""
+    if fmt == "pdf":
+        return send_file(buf, mimetype="application/pdf", as_attachment=True,
+                         download_name=f"rapport_aidaux{suffixe}.pdf")
     return send_file(
         buf,
         mimetype="application/vnd.openxmlformats-officedocument.presentationml.presentation",
