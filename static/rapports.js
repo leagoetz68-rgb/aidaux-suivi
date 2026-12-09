@@ -65,6 +65,7 @@ async function generate(){
   }
 
   const mois = document.getElementById("f-mois").value;
+  const format = (document.querySelector('input[name="format"]:checked') || {}).value || "pdf";
   const status = document.getElementById("gen-status");
   const btn = document.getElementById("btn-generate");
 
@@ -83,12 +84,20 @@ async function generate(){
     }
 
     // Navigateur classique (collègues) : téléchargement direct
-    const params = new URLSearchParams({ sections: checks.join(",") });
+    const params = new URLSearchParams({ sections: checks.join(","), format });
     if (mois) params.set("mois", mois);
     selectedInterv.forEach(n => params.append("intervenant", n));
 
     const res = await fetch(`/api/rapport_pptx?${params}`);
-    if (!res.ok){ throw new Error("Erreur serveur"); }
+    if (!res.ok){
+      let detail = "";
+      if (res.status === 504) {
+        detail = "la génération a pris trop de temps. Choisissez un mois ou une sélection d'intervenants plus courte.";
+      } else {
+        try { detail = (await res.json()).error || ""; } catch (_) {}
+      }
+      throw new Error(detail || ("erreur serveur " + res.status));
+    }
 
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -97,7 +106,7 @@ async function generate(){
     let name = "rapport_aidaux";
     if (selectedInterv.length === 1) name = "rapport_" + selectedInterv[0].replace(/[^a-zA-Z0-9]+/g, "_");
     if (mois) name += "_" + mois;
-    a.download = name + ".pptx";
+    a.download = name + (format === "pdf" ? ".pdf" : ".pptx");
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -105,7 +114,7 @@ async function generate(){
 
     status.textContent = "✓ Rapport téléchargé !";
   } catch (e) {
-    status.textContent = "❌ Erreur lors de la génération.";
+    status.textContent = "❌ Erreur lors de la génération : " + (e.message || "inconnue");
   } finally {
     btn.disabled = false;
     showLoading(false);
