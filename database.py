@@ -850,11 +850,15 @@ def stats_par_intervenant(mois=None):
     return out
 
 
-def detail_intervenant(intervenant):
-    """Détail complet d'un intervenant : stats globales + évolution mensuelle."""
+def detail_intervenant(intervenant, mois=None):
+    """Détail complet d'un intervenant : stats (du mois choisi, sinon de toute la
+    période), évolution mensuelle (toujours complète), bénéficiaires les plus
+    touchés et dernières anomalies."""
     conn = get_conn()
+    filtre_mois = " AND mois = ?" if mois else ""
+    params = (intervenant, mois) if mois else (intervenant,)
 
-    glob = conn.execute("""
+    glob = conn.execute(f"""
         SELECT COUNT(*) as total,
                SUM(CASE WHEN type_probleme='Manquée' THEN 1 ELSE 0 END) as manquees,
                SUM(CASE WHEN type_probleme='Badgeage partiel' THEN 1 ELSE 0 END) as partiels,
@@ -863,8 +867,8 @@ def detail_intervenant(intervenant):
                SUM(CASE WHEN type_probleme IS NOT NULL THEN 1 ELSE 0 END) as problemes,
                SUM(CASE WHEN type_probleme IS NULL AND COALESCE(timing,'') <> 'OK' THEN 1 ELSE 0 END) as na,
                COUNT(DISTINCT client) as nb_clients
-        FROM interventions WHERE intervenant = ?
-    """, (intervenant,)).fetchone()
+        FROM interventions WHERE intervenant = ?{filtre_mois}
+    """, params).fetchone()
 
     evo = conn.execute("""
         SELECT mois, COUNT(*) as total,
@@ -877,10 +881,28 @@ def detail_intervenant(intervenant):
         GROUP BY mois ORDER BY mois
     """, (intervenant,)).fetchall()
 
+    clients = conn.execute(f"""
+        SELECT client, COUNT(*) as problemes
+        FROM interventions
+        WHERE intervenant = ? AND type_probleme IS NOT NULL{filtre_mois}
+        GROUP BY client ORDER BY problemes DESC, client LIMIT 5
+    """, params).fetchall()
+
+    dernieres = conn.execute(f"""
+        SELECT date_prevue, client, type_probleme, diff_minutes
+        FROM interventions
+        WHERE intervenant = ? AND type_probleme IS NOT NULL{filtre_mois}
+        ORDER BY date_prevue DESC LIMIT 5
+    """, params).fetchall()
+
     conn.close()
     g = dict(glob)
+    for k in ("manquees", "partiels", "courtes", "longues", "problemes", "na"):
+        g[k] = g[k] or 0
     g["taux"] = round(g["problemes"] / g["total"] * 100, 1) if g["total"] else 0
-    return {"global": g, "evolution": [dict(r) for r in evo]}
+    return {"global": g, "evolution": [dict(r) for r in evo],
+            "top_clients": [dict(r) for r in clients],
+            "dernieres": [dict(r) for r in dernieres]}
 
 
 def top_clients_problemes(mois=None, limit=10):
