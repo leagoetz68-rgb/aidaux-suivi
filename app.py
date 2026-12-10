@@ -682,13 +682,48 @@ def diagnostic_absences():
         lignes.append(f"Erreur : {str(e)[:200]}")
 
     lignes.append("")
-    lignes.append("=== 3) Champs d'un intervenant (api/agents) ===")
-    try:
-        res = ximi.get("api/agents", {"Offset": 0, "Top": 1}, timeout=8)
-        agents = res.get("Results", [])
-        lignes.append(json.dumps(agents[0], indent=2, ensure_ascii=False)[:2000] if agents else "Aucun agent renvoyé")
-    except Exception as e:
-        lignes.append(f"Erreur : {str(e)[:200]}")
+    lignes.append("=== 3) API GraphQL de Ximi ===")
+    import requests as _rq
+    mots = ("absen", "unavail", "indispo", "leave", "conge", "availab", "holiday")
+    requete_types = {"query": "{ __schema { queryType { fields { name } } types { name } } }"}
+    trouve = False
+    for chemin in ("graphql", "api/graphql", "graphql/v1", "api/graphql/v1"):
+        url = f"{ximi.BASE_URL}/{chemin}"
+        try:
+            r = _rq.post(url, json=requete_types, headers=ximi._headers(), timeout=10)
+        except Exception as e:
+            lignes.append(f"[--] {chemin} : {str(e)[:120]}")
+            continue
+        if r.status_code == 404:
+            lignes.append(f"[--] {chemin} : 404 (n'existe pas)")
+            continue
+        lignes.append(f"[{r.status_code}] {chemin}")
+        try:
+            data = r.json()
+        except ValueError:
+            lignes.append("  réponse non JSON : " + r.text[:300])
+            continue
+        schema = ((data or {}).get("data") or {}).get("__schema")
+        if not schema:
+            lignes.append("  " + json.dumps(data, ensure_ascii=False)[:600])
+            continue
+        trouve = True
+        champs = [f["name"] for f in ((schema.get("queryType") or {}).get("fields") or [])]
+        types = [t["name"] for t in schema.get("types") or [] if not t["name"].startswith("__")]
+        lignes.append(f"  {len(champs)} requêtes disponibles, {len(types)} types")
+        utiles = [n for n in champs + types if any(m in n.lower() for m in mots)]
+        lignes.append("  Liés aux absences : " + (", ".join(sorted(set(utiles))) or "aucun"))
+        lignes.append("  Requêtes : " + ", ".join(sorted(champs))[:3000])
+        for nom in sorted(set(n for n in champs if any(m in n.lower() for m in mots)))[:4]:
+            q = {"query": "{ %s(first: 2) { nodes { id } } }" % nom}
+            try:
+                r2 = _rq.post(url, json=q, headers=ximi._headers(), timeout=10)
+                lignes.append(f"  Test {nom} : [{r2.status_code}] " + r2.text[:500])
+            except Exception as e:
+                lignes.append(f"  Test {nom} : {str(e)[:120]}")
+        break
+    if not trouve:
+        lignes.append("Aucune API GraphQL lisible trouvée avec cette clé.")
 
     lignes.append("")
     lignes.append(f"(terminé en {time.time() - t0:.1f} s)")
