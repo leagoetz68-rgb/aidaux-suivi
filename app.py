@@ -509,9 +509,23 @@ def api_commentaire_anomalie():
 @app.route("/api/stats_intervenants")
 def api_stats_intervenants():
     mois = request.args.get("mois") or None
-    data = db.stats_par_intervenant(mois=mois)
+    tous = db.stats_par_intervenant(mois=mois)
+    statuts = db.get_intervenant_statuts()
+    # Archivés et stagiaires : hors classement et hors moyenne
+    data = [s for s in tous if s["intervenant"] not in statuts]
+    mis_de_cote = [dict(s, statut=statuts[s["intervenant"]]) for s in tous if s["intervenant"] in statuts]
     moyenne = round(sum(s["taux"] for s in data) / len(data), 1) if data else 0
-    return jsonify({"intervenants": data, "moyenne_taux": moyenne})
+    return jsonify({"intervenants": data, "moyenne_taux": moyenne, "mis_de_cote": mis_de_cote})
+
+@app.route("/api/intervenant_statut", methods=["POST"])
+def api_intervenant_statut():
+    """Statut d'un intervenant : '' (actif), 'archive' ou 'stagiaire'."""
+    intervenant = (request.json or {}).get("intervenant")
+    statut = (request.json or {}).get("statut") or ""
+    if not intervenant or statut not in db.STATUTS_INTERVENANT:
+        return jsonify({"error": "intervenant et statut valides requis"}), 400
+    db.set_intervenant_statut(intervenant, statut)
+    return jsonify({"ok": True})
 
 @app.route("/api/recidivistes")
 def api_recidivistes():

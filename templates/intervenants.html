@@ -33,9 +33,25 @@
     <table>
       <thead><tr>
         <th>Intervenant</th><th>Interventions</th><th>À problèmes</th><th>Taux</th>
-        <th>Manquées</th><th>Partiels</th><th>Trop courtes</th><th>Trop longues</th><th>Email rappel</th><th>Exclure des relances</th><th></th>
+        <th>Manquées</th><th>Partiels</th><th>Trop courtes</th><th>Trop longues</th><th>Email rappel</th><th>Exclure des relances</th><th>Statut</th>
       </tr></thead>
       <tbody id="table-body"><tr><td colspan="11" class="empty-state">Chargement…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card table-section" id="cote-section" style="display:none">
+  <div class="table-header">
+    <h3>Archivés et stagiaires</h3>
+    <span class="table-count" id="cote-count"></span>
+  </div>
+  <p style="margin:0 0 10px;font-size:12.5px;color:var(--text-muted)">
+    Hors classement, hors moyenne et sans aucune relance. « Réactiver » les remet dans le classement.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Intervenant</th><th>Statut</th><th>Interventions</th><th>Manquées</th><th></th></tr></thead>
+      <tbody id="cote-body"></tbody>
     </table>
   </div>
 </div>
@@ -63,5 +79,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/intervenants.js?v=20"></script>
+<script src="/static/intervenants.js?v=21"></script>
 {% endblock %}

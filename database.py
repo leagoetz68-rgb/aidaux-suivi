@@ -261,6 +261,10 @@ def init_db():
     # relances sans jamais avoir eu d'adresse email renseignée.
     c.execute("ALTER TABLE intervenant_emails ALTER COLUMN email DROP NOT NULL")
     c.execute("ALTER TABLE intervenant_emails ADD COLUMN IF NOT EXISTS exclu_relance BOOLEAN DEFAULT FALSE")
+    # Statut : '' (actif), 'archive' (ne fait plus partie de l'entreprise) ou
+    # 'stagiaire' (n'a pas à badger). Les deux sont retirés du classement et
+    # ne reçoivent aucune relance.
+    c.execute("ALTER TABLE intervenant_emails ADD COLUMN IF NOT EXISTS statut TEXT DEFAULT ''")
 
     c.execute("""
         CREATE TABLE IF NOT EXISTS rappels_envoyes (
@@ -405,7 +409,8 @@ def get_intervenants_exclus():
     """
     conn = get_conn()
     rows = conn.execute(
-        "SELECT intervenant FROM intervenant_emails WHERE COALESCE(exclu_relance, FALSE)"
+        "SELECT intervenant FROM intervenant_emails WHERE COALESCE(exclu_relance, FALSE) "
+        "OR COALESCE(statut, '') IN ('archive', 'stagiaire')"
     ).fetchall()
     conn.close()
     return {r["intervenant"] for r in rows}
@@ -418,6 +423,33 @@ def set_intervenant_exclusion(intervenant, exclu):
         INSERT INTO intervenant_emails (intervenant, exclu_relance) VALUES (?, ?)
         ON CONFLICT(intervenant) DO UPDATE SET exclu_relance = excluded.exclu_relance
     """, (intervenant, exclu))
+    conn.commit()
+    conn.close()
+
+
+STATUTS_INTERVENANT = ("", "archive", "stagiaire")
+
+
+def get_intervenant_statuts():
+    """{intervenant: 'archive' | 'stagiaire'} pour ceux qui ne sont pas actifs."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT intervenant, statut FROM intervenant_emails "
+        "WHERE COALESCE(statut, '') IN ('archive', 'stagiaire')"
+    ).fetchall()
+    conn.close()
+    return {r["intervenant"]: r["statut"] for r in rows}
+
+
+def set_intervenant_statut(intervenant, statut):
+    """Archive un intervenant, le marque stagiaire, ou le remet actif ('')."""
+    if statut not in STATUTS_INTERVENANT:
+        raise ValueError("statut inconnu")
+    conn = get_conn()
+    conn.execute("""
+        INSERT INTO intervenant_emails (intervenant, statut) VALUES (?, ?)
+        ON CONFLICT(intervenant) DO UPDATE SET statut = excluded.statut
+    """, (intervenant, statut))
     conn.commit()
     conn.close()
 
@@ -451,6 +483,7 @@ def get_unnotified_manquees(date_debut=None, date_fin=None):
         WHERE i.type_probleme = 'Manquée' AND r.intervention_id IS NULL
           AND NOT COALESCE(i.exclu_relance, FALSE)
           AND NOT COALESCE(ie.exclu_relance, FALSE)
+          AND COALESCE(ie.statut, '') NOT IN ('archive', 'stagiaire')
     """
     params = []
     if date_debut:
