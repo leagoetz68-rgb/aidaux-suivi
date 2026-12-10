@@ -3,6 +3,7 @@
 
 let donnees = [];        // stats par intervenant (API /api/stats_intervenants)
 let moyenneTaux = 0;
+let misDeCote = [];      // archivés et stagiaires (hors classement)
 let emails = {};         // { intervenant: email }
 let exclus = new Set();  // intervenants exclus des relances
 let graphique = null;
@@ -83,6 +84,7 @@ async function charger() {
     const d = await getJson("/api/stats_intervenants" + (mois ? "?mois=" + encodeURIComponent(mois) : ""));
     donnees = d.intervenants || [];
     moyenneTaux = d.moyenne_taux || 0;
+    misDeCote = d.mis_de_cote || [];
     await chargerEvolution(mois);
     afficher();
   } catch (e) {
@@ -141,6 +143,7 @@ function badgeEvolution(nom) {
 }
 
 function afficher() {
+  afficherMisDeCote();
   const terme = normaliser(document.getElementById("f-search").value.trim());
   const sansEmail = document.getElementById("f-sans-email").checked;
   const liste = donnees.filter(d =>
@@ -178,7 +181,10 @@ function afficher() {
                  style="min-width:210px;border:1px solid var(--border);border-radius:8px;padding:6px 9px;font-size:13px;font-family:inherit" /></td>
       <td style="text-align:center"><input type="checkbox" class="exclu-input" data-nom="${nom}"
                  ${exclus.has(d.intervenant) ? "checked" : ""} title="Ne jamais envoyer de relance à cet intervenant" /></td>
-      <td></td>
+      <td style="white-space:nowrap">
+        <button class="btn-statut" data-nom="${nom}" data-statut="stagiaire" title="Stagiaire : n'a pas à badger, retiré du classement et des relances">Stagiaire</button>
+        <button class="btn-statut" data-nom="${nom}" data-statut="archive" title="Ne fait plus partie de l'entreprise : retiré du classement et des relances">Archiver</button>
+      </td>
     </tr>`;
   }).join("");
 
@@ -188,6 +194,57 @@ function afficher() {
     el.addEventListener("change", () => enregistrerEmail(el)));
   tbody.querySelectorAll(".exclu-input").forEach(el =>
     el.addEventListener("change", () => enregistrerExclusion(el)));
+  brancherBoutonsStatut(tbody);
+}
+
+function afficherMisDeCote() {
+  const section = document.getElementById("cote-section");
+  if (!misDeCote.length) { section.style.display = "none"; return; }
+  section.style.display = "";
+  const nbA = misDeCote.filter(d => d.statut === "archive").length;
+  const nbS = misDeCote.length - nbA;
+  document.getElementById("cote-count").textContent =
+    `${nbA} archivé${nbA > 1 ? "s" : ""} · ${nbS} stagiaire${nbS > 1 ? "s" : ""}`;
+  const body = document.getElementById("cote-body");
+  body.innerHTML = misDeCote
+    .slice().sort((a, b) => a.statut.localeCompare(b.statut) || a.intervenant.localeCompare(b.intervenant))
+    .map(d => {
+      const nom = escapeHtml(d.intervenant);
+      const autre = d.statut === "archive" ? "stagiaire" : "archive";
+      return `<tr>
+        <td>${nom}</td>
+        <td><span class="statut-badge statut-${d.statut}">${d.statut === "archive" ? "Archivé" : "Stagiaire"}</span></td>
+        <td>${d.total}</td>
+        <td>${d.manquees}</td>
+        <td style="white-space:nowrap">
+          <button class="btn-statut" data-nom="${nom}" data-statut="">Réactiver</button>
+          <button class="btn-statut" data-nom="${nom}" data-statut="${autre}">${autre === "archive" ? "Archiver" : "Stagiaire"}</button>
+        </td>
+      </tr>`;
+    }).join("");
+  brancherBoutonsStatut(body);
+}
+
+function brancherBoutonsStatut(racine) {
+  racine.querySelectorAll(".btn-statut").forEach(b =>
+    b.addEventListener("click", () => changerStatut(b.dataset.nom, b.dataset.statut, b)));
+}
+
+async function changerStatut(intervenant, statut, bouton) {
+  const libelle = { archive: "archiver", stagiaire: "marquer comme stagiaire", "": "réactiver" }[statut];
+  if (!confirm(`Voulez-vous ${libelle} ${intervenant} ?`)) return;
+  bouton.disabled = true;
+  try {
+    const r = await fetch("/api/intervenant_statut", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ intervenant, statut }),
+    });
+    if (!r.ok) throw new Error(r.status);
+    charger();
+  } catch (e) {
+    bouton.disabled = false;
+    alert("Le changement n'a pas pu être enregistré.");
+  }
 }
 
 async function enregistrerEmail(el) {

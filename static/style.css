@@ -346,3 +346,11 @@ tbody td { padding: 11px 14px; }
   table { display: block; overflow-x: auto; max-width: 100%; }
   .content canvas { max-width: 100% !important; }
 }
+
+/* Statut intervenant : archivé / stagiaire */
+.btn-statut { background:#fff; border:1px solid var(--border); border-radius:7px; padding:4px 9px; font-size:12px; font-family:inherit; color:var(--text); cursor:pointer; margin-right:4px; }
+.btn-statut:hover { border-color:var(--navy); color:var(--navy); }
+.btn-statut:disabled { opacity:.5; cursor:wait; }
+.statut-badge { display:inline-block; padding:2px 9px; border-radius:10px; font-size:12px; font-weight:600; }
+.statut-archive { background:#ECEFF3; color:#5A6472; }
+.statut-stagiaire { background:#E3F4F3; color:#0B7C77; }
